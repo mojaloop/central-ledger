@@ -131,7 +131,7 @@
   "optionalDependencies": {
     "ed25519": "^0.0.5",
     "mysql": "2.18.1",
-    "mysql2": "3.24.6"
+    "mysql2": "3.26.0"
   },
   "devDependencies": {
     "@mojaloop/license-scanner-tool": "1.1.3",

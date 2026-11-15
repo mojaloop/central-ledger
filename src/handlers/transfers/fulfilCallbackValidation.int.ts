@@ -192,6 +192,7 @@ describe('handlers/transfers: fulfil callbacks may only change a transfer they a
     const payment = await buildPayment(transferId).prepare()
 
     const messages = await sendFulfil(payment, { source: OTHER_DFSP, destination: PAYER }, 1)
+    await harness.drainMessages(1, transferId)
 
     assertErrorToSenderOnly(messages, OTHER_DFSP, 'Generic validation error - fspiop-source does not match payee fsp on the Fulfil callback response')
     assert.deepEqual(await getStateHistory(transferId), ['RECEIVED_PREPARE', 'RESERVED'], 'still reserved')
@@ -207,6 +208,7 @@ describe('handlers/transfers: fulfil callbacks may only change a transfer they a
     const payment = await buildPayment(transferId).prepare()
 
     const messages = await sendFulfil(payment, { source: PAYEE, destination: OTHER_DFSP }, 1)
+    await harness.drainMessages(1, transferId)
 
     assertErrorToSenderOnly(messages, PAYEE, 'Generic validation error - fspiop-destination does not match payer fsp on the Fulfil callback response')
     assert.deepEqual(await getStateHistory(transferId), ['RECEIVED_PREPARE', 'RESERVED'], 'still reserved')
@@ -257,8 +259,8 @@ describe('handlers/transfers: fulfil callbacks may only change a transfer they a
   })
 
   describe('on-us transfers (payer and payee are the same DFSP)', () => {
-    before(() => overrideForTesting({ ENABLE_ON_US_TRANSFERS: true } as any))
-    after(() => overrideForTesting({ ENABLE_ON_US_TRANSFERS: false } as any))
+    before(() => overrideForTesting({ ENABLE_ON_US_TRANSFERS: true }))
+    after(() => overrideForTesting({ ENABLE_ON_US_TRANSFERS: false }))
 
     it('the DFSP\'s own fulfil commits the transfer, as before.', async () => {
       const transferId = '8100011'
@@ -271,11 +273,23 @@ describe('handlers/transfers: fulfil callbacks may only change a transfer they a
 
     it('another DFSP cannot abort the on-us transfer, and the DFSP can still commit it.', async () => {
       const transferId = '8100012'
-      const payment = await buildPayment(transferId, { payer: PAYER, payee: PAYER }).prepare()
+      const payment = ApiHelpers.buildPayment()
+        .deps(harness, handlerAll)
+        .parties(PAYER, PAYER)
+        .transferId(transferId)
+        .build()
 
-      const messages = await sendFulfil(payment, { source: OTHER_DFSP, destination: PAYER }, 1)
+      await payment.prepare()
 
-      assertErrorToSenderOnly(messages, OTHER_DFSP, 'Generic validation error - fspiop-source does not match payee fsp on the Fulfil callback response')
+      // Custom fulfil message, with invalid source.
+      const messageFulfil = payment.buildMessageFulfil('COMMITTED') as any
+      messageFulfil.value.content.headers['fspiop-source'] = OTHER_DFSP
+      messageFulfil.value.from = OTHER_DFSP
+      await handlerAll.fulfil(null, [messageFulfil])
+      await harness.drainMessages(1, transferId)
+      const spooled = harness.spoolLast(1)
+
+      assertErrorToSenderOnly(spooled, OTHER_DFSP, 'Generic validation error - fspiop-source does not match payee fsp on the Fulfil callback response')
       assert.deepEqual(await getStateHistory(transferId), ['RECEIVED_PREPARE', 'RESERVED'], 'still reserved')
       await payment.fulfil()
       assert.deepEqual(await getStateHistory(transferId), ['RECEIVED_PREPARE', 'RESERVED', 'RECEIVED_FULFIL', 'COMMITTED'])

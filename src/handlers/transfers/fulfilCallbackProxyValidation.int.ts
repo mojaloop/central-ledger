@@ -107,14 +107,13 @@ const assertErrorToSenderOnly = (messages: Array<MojaloopKafkaMessage>, sender: 
 const getTransferState = async (transferId: string) => (await TransferFacade.getById(transferId)).transferState
 const getFxTransferState = async (commitRequestId: string) => (await FxTransferService.getByIdLight(commitRequestId)).fxTransferState
 
-const buildPayment = (transferId: string, { payer = PAYER, payee = EXTERNAL_PAYEE, currency = 'BWP', fx = false } = {}) =>
+const buildPayment = (transferId: string, { payer = PAYER, payee = EXTERNAL_PAYEE, currency = 'BWP' } = {}) =>
   ApiHelpers.buildPayment()
     .deps(harness, TransferHandler)
     .parties(payer, payee)
     .payeeProxy(PROXY)
     .transferId(transferId)
     .amount('10.00', currency)
-    .fx(fx)
     .build()
 
 const buildForex = (commitRequestId: string, determiningTransferId: string, counterPartyFsp = EXTERNAL_FXP) => {
@@ -191,6 +190,7 @@ describe('handlers/transfers: fulfil callbacks for a payee or FXP in another sch
       assert.equal(await getTransferState(transferId), 'RESERVED')
 
       const messages = await sendCallback(withHeaders(payment.buildMessageAbort(), { source: PAYER, destination: PAYER }), 1)
+      await harness.drainMessages(1, transferId)
 
       assertErrorToSenderOnly(messages, PAYER, PROXY_ERROR)
       assert.equal(await getTransferState(transferId), 'RESERVED', 'still reserved')
@@ -302,10 +302,19 @@ describe('handlers/transfers: fulfil callbacks for a payee or FXP in another sch
       const payerStart = await ApiHelpers.getPositionAccount(PAYER, 'BWP')
       // The conversion is with an FXP in this scheme; the payee is in another.
       await buildForex(commitRequestId, transferId, FXP).prepareAndFulfil()
-      const payment = await buildPayment(transferId, { payer: FXP, currency: 'USD', fx: true }).prepare()
+      const payment = ApiHelpers.buildPayment()
+        .deps(harness, TransferHandler)
+        .parties(FXP, EXTERNAL_PAYEE)
+        .payeeProxy(PROXY)
+        .transferId(transferId)
+        .fx(commitRequestId)
+        .build()
+      await payment.prepare()
+
       assert.equal(await getTransferState(transferId), 'RESERVED')
 
       const messages = await sendCallback(withHeaders(payment.buildMessageAbort(), { source: PAYER, destination: FXP }), 1)
+      await harness.drainMessages(1, transferId)
 
       assertErrorToSenderOnly(messages, PAYER, PROXY_ERROR)
       assert.equal(await getTransferState(transferId), 'RESERVED', 'the payment is still reserved')
