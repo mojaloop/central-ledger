@@ -126,7 +126,8 @@
     "node-rdkafka": "3.6.1",
     "parse-strings-in-object": "2.0.0",
     "rc": "1.2.8",
-    "require-glob": "^4.1.0"
+    "require-glob": "^4.1.0",
+    "tigerbeetle-node": "0.17.9"
   },
   "optionalDependencies": {
     "ed25519": "^0.0.5",
@@ -176,7 +177,7 @@
     "gcp-metadata": {
       "gaxios": "7.3.1"
     },
-    "glob@13": "14.0.3",
+    "glob@13": "14.0.6",
     "jsdoc": {
       "markdown-it": "14.3.3"
     },
@@ -213,7 +214,7 @@
     "immutable": "5.1.9",
     "fast-uri": "3.1.9",
     "jsonwebtoken": "9.0.3",
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "7.1.0",
     "validator": "13.15.22",
     "minimatch@<=3.1.3": "3.1.5",
     "minimatch@5.1.7": "5.1.9",
