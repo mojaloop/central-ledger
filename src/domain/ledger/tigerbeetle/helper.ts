@@ -2174,11 +2174,14 @@ export default class Helper {
     const valueMultiplier = 10 ** assetScale
 
     // we have to do this before converting to BigInt because input could be a decimal.
-    const tigerBeetleAmount = input * valueMultiplier
+    // TODO: be careful here! Sometimes this is becoming crazy numbers like
+    // 65080.99999999999
+    const tigerBeetleAmount = Math.round(input * valueMultiplier)
     if (tigerBeetleAmount > Number.MAX_SAFE_INTEGER) {
       throw new Error(`toTigerBeetleAmount() - lost precision`)
     }
 
+    // TODO: be careful here!
     return BigInt(tigerBeetleAmount)
   }
 

@@ -290,4 +290,20 @@ export default class PRNG {
 
     return weightedChoiceTable
   }
+
+  /**
+   * Generate a bunch of dfsps with sequential names:
+   * dfsp_aa, dfsp_ab, dfsp_ac ...
+   */
+  public static randomDfsps(count: number): Array<string> {
+    assert(count < 784)
+    
+    const sequentialDfsp = (_: any, idx: number) => {
+      const first = String.fromCharCode(97 + Math.floor(idx / 26))
+      const second = String.fromCharCode(97 + (idx % 26))
+      return `dfsp_${first}${second}`
+    }
+
+    return Array.from({length: count},sequentialDfsp)
+  }
 }

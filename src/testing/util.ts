@@ -416,6 +416,23 @@ export const prettyPrintPosition = (
 }
 
 
+const dateUnitToMs = (unit: 'ms' | 's' | 'm' | 'h' | 'd') => {
+  switch (unit) {
+    case 'ms':
+      return 1;
+    case 's':
+      return 1000;
+    case 'm':
+      return 1000 * 60;
+    case 'h':
+      return 1000 * 60 * 60;
+    case 'd':
+      return 1000 * 60 * 60 * 24;
+    default:
+      throw new Error(`unit must be one of: 'ms' | 's' | 'm' | 'h' | 'd'`)
+  }
+}
+
 /**
  * @description Returns a date a specified amount of time in the future.
  */
@@ -428,28 +445,28 @@ export const futureDate = (
   if (Number.isNaN(now.getTime())) {
     throw new Error(`now must be a valid date.`)
   }
-  let multiplier = 1
-  switch (unit) {
-    case 'ms': 
-      multiplier = 1;
-      break;
-    case 's': 
-      multiplier = 1000;
-      break;
-    case 'm':
-      multiplier = 1000 * 60;
-      break;
-    case 'h':
-      multiplier = 1000 * 60 * 60;
-      break;
-    case 'd':
-      multiplier = 1000 * 60 * 60 * 24;
-      break;
-    default:
-      throw new Error(`unit must be one of: 'ms' | 's' | 'm' | 'h' | 'd'`)
-  }
+  const multiplier = dateUnitToMs(unit)
   const msToJump = Math.floor(amount * multiplier)
   const then = new Date(now.getTime() + msToJump)
+
+  return then
+}
+
+/**
+ * @description Returns a date a specified amount of time in the past.
+ */
+export const pastDate = (
+  amount: number,
+  unit: 'ms' | 's' | 'm' | 'h' | 'd' = 'ms',
+  now: Date = new Date(),
+): Date => {
+  assert(amount > 0, `Invalid amount: ${amount}.`)
+  if (Number.isNaN(now.getTime())) {
+    throw new Error(`now must be a valid date.`)
+  }
+  const multiplier = dateUnitToMs(unit)
+  const msToJump = Math.floor(amount * multiplier)
+  const then = new Date(now.getTime() - msToJump)
 
   return then
 }

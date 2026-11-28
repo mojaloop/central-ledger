@@ -180,7 +180,11 @@ describe('Ledger Fuzz', () => {
 
 type BalanceTraceMode = 'NONE' | 'LEGACY' | 'DETAILED'
 
-const run = async (stepsMax: number, config: Partial<ApplicationConfig>, balanceTraceMode: BalanceTraceMode): Promise<Trace> => {
+const run = async (
+  stepsMax: number, 
+  config: Partial<ApplicationConfig>, 
+  balanceTraceMode: BalanceTraceMode
+): Promise<Trace> => {
   const start = performance.now()
   harness.clock.reset()
   harness.prng.reset()

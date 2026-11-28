@@ -101,7 +101,7 @@ interface CurrencyBalance {
 
 type DfspAccountsDetailed = NonNullable<DfspBalance['dfspAccountsDetailed']>
 
-class BalanceSheet {
+export class BalanceSheet {
   private generatedAt: Date
   private dfspAccounts: Record<string, Array<LegacyLedgerAccount>>
   private netDebitCaps: Record<string, Array<LegacyLimitItem>>
