@@ -851,7 +851,7 @@ export class LedgerTigerBeetle implements Ledger {
     assert(cmd.transferId)
     assert(cmd.currency)
     assert(cmd.dfspId)
-    assert(cmd.amount)
+    assert(typeof cmd.amount === 'number')
     assert(cmd.reason)
     try {
       const dfspContext = await this.metaStore.getContextDfsps([cmd.currency], [cmd.dfspId])
@@ -2492,7 +2492,7 @@ export class LedgerTigerBeetle implements Ledger {
     assert(cmd.windowIds)
 
     if (!cmd.ids) {
-      const idsToCreate = 100
+      const idsToCreate = 200
       cmd.ids = Array.from({ length: idsToCreate }, (_) => this.deps.helper.id())
     }
 
@@ -2550,13 +2550,7 @@ export class LedgerTigerBeetle implements Ledger {
         })
       }
 
-      if (allPayments.length === 0) {
-        const error = new Error(`No fulfilled payments found for windows: ` +
-          `[${windows.map(window => window.id).join(',')}].`
-        )
-        return Helper.failure(error)
-      }
-
+      assert(allPayments.length > 0)
       const createdSettlementLegMetas = await this.metaStore.createSettlementLegMetas(settlementLegMetas)
 
       // Create TigerBeetle accounts for each leg.
@@ -2720,6 +2714,14 @@ export class LedgerTigerBeetle implements Ledger {
       // back to 0.
       const mapStaging: Map<bigint, { amount: bigint, direction: 'WITHDRAW' | 'DEPOSIT' }> = new Map()
       resultsLookupAccounts.forEach(account => {
+        // TODO: remove this, we should just exclude the staging account altogether I think.
+        if (account.credits_pending === 0n &&
+          account.debits_pending === 0n &&
+          account.credits_pending === 0n &&
+          account.debits_posted === 0n) {
+          return
+        }
+
         const availableDebits = account.debits_posted - account.credits_posted - account.credits_pending
         const availableCredits = account.credits_posted - account.debits_posted - account.debits_pending
         const max = availableDebits > availableCredits ? availableDebits : availableCredits
@@ -2804,15 +2806,21 @@ export class LedgerTigerBeetle implements Ledger {
           (transfer.flags & TransferFlags.pending) === TransferFlags.pending
           && transfer.debit_account_id === leg.staging
         )
-        
-        assert(transfersDebitSidePending.length === 1)
+
+        // TODO: this won't hold true if the balance is zero.
+        // assert(transfersDebitSidePending.length === 1)
         const transfersCreditSidePending = transfersSettlementResolve.filter(transfer =>
           (transfer.flags & TransferFlags.pending) === TransferFlags.pending
           && transfer.credit_account_id === leg.staging
         )
-        assert(transfersCreditSidePending.length === 1)
+        // assert(transfersCreditSidePending.length === 1)
         const debitSidePending = transfersDebitSidePending[0]
         const creditSidePending = transfersCreditSidePending[0]
+
+        if (!debitSidePending && !creditSidePending) {
+          // Balance was already 0. We can just leave the account closed and move on.
+          return []
+        }
 
         const idClosingTransfer = closingTransferIds.get(leg.staging)
         assert(idClosingTransfer)
@@ -2995,6 +3003,14 @@ export class LedgerTigerBeetle implements Ledger {
         return window
       })
 
+      // Filter for state after the fact, since state is derived.
+      if (query.state) {
+        return {
+          type: 'SUCCESS',
+          result: windows.filter(window => window.state === query.state)
+        }
+      }
+
       return {
         type: 'SUCCESS',
         result: windows
@@ -3014,7 +3030,6 @@ export class LedgerTigerBeetle implements Ledger {
         return windowMetaResult
       }
       const windowMeta = windowMetaResult.result
-
 
       // If we have a settlement for this window, look it up so we can determine the merged
       // state of this window.
@@ -3269,13 +3284,6 @@ export class LedgerTigerBeetle implements Ledger {
     assert.equal(sum, 0n, 'Expected sum of all payments in settlement to equal zero.')
     const participantsByDfsp: Record<string, SettlementParticipantV2> = {}
     for (const leg of context.legs) {
-      if (!participantsByDfsp[leg.dfspId]) {
-        participantsByDfsp[leg.dfspId] = {
-          id: 0, // Not used in v2.
-          dfspId: leg.dfspId,
-          accounts: []
-        }
-      }
       const netSettlementAmountInternal = perAccountBalances.get(leg.staging)
       assert(netSettlementAmountInternal !== undefined)
       // Skip this account, it doesn't have anything to settle.
@@ -3283,19 +3291,27 @@ export class LedgerTigerBeetle implements Ledger {
         continue
       }
 
+      if (!participantsByDfsp[leg.dfspId]) {
+        participantsByDfsp[leg.dfspId] = {
+          id: 0, // Not used in v2.
+          dfspId: leg.dfspId,
+          accounts: []
+        }
+      }
+
       const currencyConfig = context.currencyConfigs[leg.currency]
       assert(currencyConfig)
       const amount = Helper.toRealAmount(netSettlementAmountInternal, currencyConfig.assetScale)
 
       let state = 'PENDING_SETTLEMENT'
-      if (pendingAccountIds.has(leg.staging)) {
+      if (pendingAccountIds.has(leg.debitPendingId)) {
         // Pending settlement transfers created.
         state = 'PS_TRANSFERS_RESERVED'
       }
-      if (postedPendingTransferIds.has(leg.staging)) {
+      if (postedPendingTransferIds.has(leg.debitPendingId)) {
         state = 'SETTLED'
       }
-      if (voidedPendingTransferIds.has(leg.staging)) {
+      if (voidedPendingTransferIds.has(leg.debitPendingId)) {
         // Not sure if we need to expose this?
         state = 'ABORTED'
       }

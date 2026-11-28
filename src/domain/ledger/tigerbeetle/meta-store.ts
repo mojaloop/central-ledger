@@ -1458,8 +1458,8 @@ export default class MetaStore {
         SettlementWindowMetaState.CLOSED,
       ])
       if (query.state === 'OPEN') {
-        wheres.push(`metaSettlementWindow.state is ?`)
-        whereRawBindings.push(null)
+        wheres.push(`metaSettlementWindow.state = ?`)
+        whereRawBindings.push(query.state)
       } else {
         wheres.push(`metaSettlementWindow.state = ?`)
         whereRawBindings.push(query.state)
@@ -1482,7 +1482,7 @@ export default class MetaStore {
 
     return rows.map(MetaStore.hydrateSettlementWindow)
   }
-  
+
   public async getSettlementWindow(id: number): Promise<QueryResultWithNotFound<SettlementWindowMeta>> {
     try {
       const row = await this.db('metaSettlementWindow')
@@ -1548,7 +1548,7 @@ export default class MetaStore {
       wheres.push(`settlementModel.currencyId = ?`)
       whereRawBindings.push(query.currency)
     }
-    
+
     if (query.settlementWindowId) {
       wheres.push(`metaSettlementWindow.id = ?`)
       whereRawBindings.push(query.settlementWindowId.toString())
@@ -1621,7 +1621,7 @@ export default class MetaStore {
   /**
    * Prepares a new settlement, and links the settlement windows in metaSettlementWindow_Settlement.
    */
-  public async settlementPrepare(cmd: CmdSettlementPrepare2): 
+  public async settlementPrepare(cmd: CmdSettlementPrepare2):
     Promise<ResultSettlementPrepare> {
     assert(cmd.now)
     assert(cmd.reason)
@@ -1672,7 +1672,7 @@ export default class MetaStore {
         throw new Error(`lookupSettlementWindows missing the ids: [${missing.join(',')}].`)
       }
 
-      const windowMetas = rowsWindow.map(MetaStore.hydrateSettlementWindow)    
+      const windowMetas = rowsWindow.map(MetaStore.hydrateSettlementWindow)
       windowMetas.forEach(window => assert(window.state === SettlementWindowMetaState.CLOSED))
       const ids = await trx('metaSettlement').insert({
         reason,
@@ -1691,6 +1691,25 @@ export default class MetaStore {
         `Found existing settlement association for windows: ${windows}`
       )
 
+      // Check that there are fulfilled payments within the time ranges.
+      const rowFulfilledCount = await trx('metaFulfil')
+        .where(builder => {
+          for (const meta of windowMetas) {
+            assert(meta.state === SettlementWindowMetaState.CLOSED)
+            builder.orWhereBetween('fulfiledAt', [meta.openDate, meta.closeDate])
+          }
+        })
+        .count('id as count')
+        .first()
+      assert(rowFulfilledCount)
+      assert(typeof rowFulfilledCount.count === 'number')
+      if (rowFulfilledCount.count === 0) {
+        const error = new Error(`No fulfilled payments found for windows: ` +
+          `[${windowMetas.map(window => window.id).join(',')}].`
+        )
+        throw error
+      }
+
       // Associate the settlementWindows with the newly created settlement.
       const rows = windows.map(window => ({
         windowId: window,
@@ -1699,7 +1718,7 @@ export default class MetaStore {
       }))
       await trx('metaSettlementWindow_Settlement').insert(rows)
       await trx.commit()
-    
+
       return {
         settlementId,
         windowMetas: windowMetas as Array<SettlementWindowMetaClosed>
@@ -1797,19 +1816,19 @@ export default class MetaStore {
 
       const legs = rowsSettlementAndLegs
         .filter(row => row.metaSettlementLeg_id !== null)
-      .map(row => {
-        const remapped = {
-          id: row.metaSettlementLeg_id,
-          settlementId: row.metaSettlement_id,
-          windowId: row.metaSettlementLeg_windowId,
-          dfspId: row.metaSettlementLeg_dfspId,
-          currency: row.metaSettlementLeg_currency,
-          staging: row.metaSettlementLeg_staging,
-          debitPendingId: row.metaSettlementLeg_debitPendingId,
-          creditPendingId: row.metaSettlementLeg_creditPendingId,
-        }
-        return MetaStore.hydrateSettlementLegMeta(remapped)
-      })
+        .map(row => {
+          const remapped = {
+            id: row.metaSettlementLeg_id,
+            settlementId: row.metaSettlement_id,
+            windowId: row.metaSettlementLeg_windowId,
+            dfspId: row.metaSettlementLeg_dfspId,
+            currency: row.metaSettlementLeg_currency,
+            staging: row.metaSettlementLeg_staging,
+            debitPendingId: row.metaSettlementLeg_debitPendingId,
+            creditPendingId: row.metaSettlementLeg_creditPendingId,
+          }
+          return MetaStore.hydrateSettlementLegMeta(remapped)
+        })
       const windows = rowsSettlementAndWindows.map(MetaStore.hydrateSettlementWindow)
 
       const currencies = [...new Set(legs.map(leg => leg.currency))].sort()
@@ -1844,7 +1863,7 @@ export default class MetaStore {
 
   public async unlinkWindowFromSettlement(settlementId: number): Promise<void> {
     assert(settlementId)
-  
+
     let trx: Knex.Transaction | undefined
     try {
       trx = await this.db.transaction()
@@ -1857,7 +1876,7 @@ export default class MetaStore {
         windowAssociationRows.length > 0,
         `Found no existing windows for settlementId: ${settlementId}`
       )
-      
+
       await trx.commit()
 
       return

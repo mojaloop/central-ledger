@@ -48,6 +48,7 @@ interface OptionsBalanceSheet {
   dfspAccounts: Record<string, Array<LegacyLedgerAccount>>
   netDebitCaps: Record<string, Array<LegacyLimitItem>>
   dfspAccountsExtended?: Record<string, Array<LedgerAccount>>
+  schemeAccountsExtended?: Array<LedgerAccount>
   currencyConfigs?: Array<CurrencyConfig>
 }
 
@@ -82,14 +83,13 @@ interface DfspBalance {
    */
   dfspAccountsDetailed?: {
     deposit: Balance,
+    receivable: Balance,
     unrestricted: Balance,
-    unrestrictedLock: Balance,
     restricted: Balance,
     reserved: Balance,
-    commitedOutgoing: Balance,
-    clearingCredit: Balance,
-    clearingSetup: Balance,
-    clearingLimit: Balance,
+    returned: Balance,
+    committed: Balance,
+    payable: Balance,
   },
   netDebitCap?: LegacyLimitItem
 }
@@ -97,11 +97,16 @@ interface DfspBalance {
 interface CurrencyBalance {
   currency: string,
   dfsps: Record<string, DfspBalance>
+  scheme: SchemeAccounts
 }
 
 type DfspAccountsDetailed = NonNullable<DfspBalance['dfspAccountsDetailed']>
 
-class BalanceSheet {
+type SchemeAccounts = {
+  settlement: Balance,
+}
+
+export class BalanceSheet {
   private generatedAt: Date
   private dfspAccounts: Record<string, Array<LegacyLedgerAccount>>
   private netDebitCaps: Record<string, Array<LegacyLimitItem>>
@@ -178,9 +183,12 @@ class BalanceSheet {
         dfspBalances[dfspId] = dfspBalance
       }
 
+      const scheme = this.mapToSchemeAccounts(options.schemeAccountsExtended, currency)
+
       const currencyBalance: CurrencyBalance = {
         currency,
-        dfsps: dfspBalances
+        dfsps: dfspBalances,
+        scheme
       }
       this.currencyBalances.push(currencyBalance)
     }
@@ -226,7 +234,7 @@ class BalanceSheet {
   }
 
   public toTAccounts(dfsps: Array<string>, currencies: Array<string>): string {
-    let builder = ''
+    let builder = '---\n'
 
     for (const currency of currencies) {
       const currencyBalance = this.currencyBalances.find(balance => balance.currency === currency)
@@ -237,11 +245,13 @@ class BalanceSheet {
       for (const dfsp of dfsps) {
         const dfspBalance = currencyBalance.dfsps[dfsp]
         if (!dfspBalance?.dfspAccountsDetailed) continue
-        if (this.emptyAccounts(dfspBalance.dfspAccountsDetailed)) continue
+        // if (this.emptyAccounts(dfspBalance.dfspAccountsDetailed)) continue
 
         builder += this.formatDfspTAccounts(dfsp, currencyConfig, dfspBalance.dfspAccountsDetailed)
         builder += '\n'
       }
+
+      builder += this.formatSchemeTAccounts(currencyConfig, currencyBalance.scheme)
     }
 
     return builder
@@ -261,6 +271,37 @@ class BalanceSheet {
     }, true)
   }
 
+  private formatSchemeTAccounts(currencyConfig: CurrencyConfig, balances: SchemeAccounts ): string {
+    const COL = 10
+    const NAME_COL = 26
+    let builder = ''
+    const currency = currencyConfig.currency
+    const assetScale = currencyConfig.assetScale
+    const divisor = Math.pow(10, assetScale)
+
+    builder += `scheme (${currency})`.padEnd(NAME_COL) + 'DR'.padStart(COL) + '  ' + 'CR'.padStart(COL) + '\n'
+    builder += '─'.repeat(NAME_COL + COL * 2
+      + 2) + '\n'
+
+    const accounts: Array<{ name: string; balance: Balance }> = [
+      { name: 'liability:Settlement', balance: balances.settlement },
+    ]
+
+    for (const { name, balance } of accounts) {
+      const drNet = Number(balance.debitsPosted - balance.creditsPosted) / divisor
+      const crNet = Number(balance.creditsPosted - balance.debitsPosted) / divisor
+      const drPendingNet = Number(balance.debitsPending - balance.creditsPending) / divisor
+      const crPendingNet = Number(balance.creditsPending - balance.debitsPending) / divisor
+
+      const drStr = this.formatBalanceCell(drNet > 0 ? drNet : 0, drPendingNet > 0 ? drPendingNet : 0)
+      const crStr = this.formatBalanceCell(crNet > 0 ? crNet : 0, crPendingNet > 0 ? crPendingNet : 0)
+
+      builder += name.padEnd(NAME_COL) + drStr.padStart(COL) + '  ' + crStr.padStart(COL) + '\n'
+    }
+
+    return builder
+  }
+
   private formatDfspTAccounts(dfspId: string, currencyConfig: CurrencyConfig, detailed: DfspAccountsDetailed): string {
     const COL = 10
     const NAME_COL = 26
@@ -273,18 +314,15 @@ class BalanceSheet {
     builder += '─'.repeat(NAME_COL + COL * 2
        + 2) + '\n'
 
-    // Note: I've commented out some of the transient-only accounts here, since they will always be
-    // zero.
     const accounts: Array<{ name: string; balance: Balance }> = [
       { name: '    asset:Deposit', balance: detailed.deposit },
+      { name: '    asset:Receivable', balance: detailed.receivable },
       { name: 'liability:Unrestricted', balance: detailed.unrestricted },
-      // { name: 'liability:UnrestrictedLock', balance: detailed.unrestrictedLock },
       { name: 'liability:Restricted', balance: detailed.restricted },
       { name: 'liability:Reserved', balance: detailed.reserved },
-      // { name: 'liability:CommitedOutgoing', balance: detailed.commitedOutgoing },
-      // { name: 'liability:ClearingCredit', balance: detailed.clearingCredit },
-      // { name: 'liability:ClearingSetup', balance: detailed.clearingSetup },
-      // { name: 'liability:ClearingLimit', balance: detailed.clearingLimit },
+      { name: 'liability:Returned', balance: detailed.returned },
+      { name: 'liability:Committed', balance: detailed.committed },
+      { name: 'liability:Payable', balance: detailed.payable },
     ]
 
     for (const { name, balance } of accounts) {
@@ -348,25 +386,65 @@ class BalanceSheet {
     }
 
     const deposit = findAccount(AccountCode.Deposit)
+    const receivable = findAccount(AccountCode.Receivable)
     const unrestricted = findAccount(AccountCode.Unrestricted)
-    const unrestrictedLock = findAccount(AccountCode.Unrestricted_Lock)
     const restricted = findAccount(AccountCode.Restricted)
     const reserved = findAccount(AccountCode.Reserved)
-    const commitedOutgoing = findAccount(AccountCode.Committed_Outgoing)
-    const clearingCredit = findAccount(AccountCode.Clearing_Credit)
-    const clearingSetup = findAccount(AccountCode.Clearing_Setup)
-    const clearingLimit = findAccount(AccountCode.Clearing_Limit)
+    const returned = findAccount(AccountCode.Returned)
+    const committed = findAccount(AccountCode.Committed)
+    const payable = findAccount(AccountCode.Payable)
 
     return {
       deposit: toBalance(deposit),
+      receivable: toBalance(receivable),
       unrestricted: toBalance(unrestricted),
-      unrestrictedLock: toBalance(unrestrictedLock),
       restricted: toBalance(restricted),
       reserved: toBalance(reserved),
-      commitedOutgoing: toBalance(commitedOutgoing),
-      clearingCredit: toBalance(clearingCredit),
-      clearingSetup: toBalance(clearingSetup),
-      clearingLimit: toBalance(clearingLimit),
+      returned: toBalance(returned),
+      committed: toBalance(committed),
+      payable: toBalance(payable),
+    }
+  }
+
+  private mapToSchemeAccounts(
+    accounts: Array<LedgerAccount> | undefined,
+    currency: string
+  ): SchemeAccounts {
+    const emptyBalance: Balance = {
+      creditsPending: 0n,
+      creditsPosted: 0n,
+      debitsPending: 0n,
+      debitsPosted: 0n,
+      creditsPendingNet: 0,
+      creditsPostedNet: 0,
+      debitsPendingNet: 0,
+      debitsPostedNet: 0,
+      accountCode: AccountCode.Settlement,
+    }
+
+    if (!accounts) {
+      return { settlement: emptyBalance }
+    }
+
+    const filtered = accounts.filter(acc => acc.currency === currency)
+    const settlementAccount = filtered.find(acc => acc.code === AccountCode.Settlement)
+
+    if (!settlementAccount) {
+      return { settlement: emptyBalance }
+    }
+
+    return {
+      settlement: {
+        creditsPending: settlementAccount.creditsPending,
+        creditsPosted: settlementAccount.creditsPosted,
+        debitsPending: settlementAccount.debitsPending,
+        debitsPosted: settlementAccount.debitsPosted,
+        creditsPendingNet: Number(settlementAccount.creditsPending - settlementAccount.debitsPending),
+        creditsPostedNet: Number(settlementAccount.creditsPosted - settlementAccount.debitsPosted),
+        debitsPendingNet: Number(settlementAccount.debitsPending - settlementAccount.creditsPending),
+        debitsPostedNet: Number(settlementAccount.debitsPosted - settlementAccount.creditsPosted),
+        accountCode: settlementAccount.code,
+      }
     }
   }
 }

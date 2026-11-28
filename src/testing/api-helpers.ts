@@ -844,6 +844,8 @@ export class PaymentBuilder {
   build(): Payment {
     assert(this.harness)
     assert(this.transferHandler)
+    assert(this.payerFsp)
+    assert(this.payeeFsp)
 
     // Default the transfer id from the prng if not set.
     if (!this._transferId) {

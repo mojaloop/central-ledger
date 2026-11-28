@@ -114,6 +114,21 @@ export default class PRNG {
     return min + this.intExclusive(range)
   }
 
+  public bigintExclusive(bound: bigint): bigint {
+    assert(bound > 0n)
+
+    // Generate random bytes, enough to cover the bound
+    const bytesNeeded = Math.ceil(bound.toString(2).length / 8)
+    const buf = this.randomBytes(bytesNeeded)
+
+    let value = 0n
+    for (let i = 0; i < bytesNeeded; i++) {
+      value = (value << 8n) | BigInt(buf[i])
+    }
+
+    return value % bound
+  }
+
   public randomBytes(size: number): Buffer {
     const buffer = Buffer.alloc(size)
     for (let i = 0; i < size; i++) {
@@ -289,5 +304,21 @@ export default class PRNG {
     })
 
     return weightedChoiceTable
+  }
+
+  /**
+   * Generate a bunch of dfsps with sequential names:
+   * dfsp_aa, dfsp_ab, dfsp_ac ...
+   */
+  public static randomDfsps(count: number): Array<string> {
+    assert(count < 784)
+    
+    const sequentialDfsp = (_: any, idx: number) => {
+      const first = String.fromCharCode(97 + Math.floor(idx / 26))
+      const second = String.fromCharCode(97 + (idx % 26))
+      return `dfsp_${first}${second}`
+    }
+
+    return Array.from({length: count},sequentialDfsp)
   }
 }

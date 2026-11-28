@@ -77,6 +77,10 @@ export default class SettlementCalculator {
       .find(leg => leg.dfspId === payer && leg.currency === currency && leg.windowId === windowId)
       assert(legDebit)
       assert(legCredit)
+
+      if (amount === 0n) {
+        return
+      }
       
       transfers.push({
         ...Helper.createTransferTemplate,
