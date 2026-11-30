@@ -56,6 +56,7 @@ async function main() {
   } catch (err: any) {
     console.log('Error:', err.message)
     console.log(usage)
+    process.exit(1)
   }
 }
 
@@ -242,7 +243,6 @@ function runCoverageNative(opts: NycOptions): void {
  * @description Runs the integration tests with coverage.
  */
 async function runCoverageIntegration(opts: NycOptions) {
-  console.log('runCoverageIntegration')
   const files = findFiles(
     path.join(PROJECT_ROOT, 'src'),
     '**/*.int.ts'
@@ -282,6 +282,11 @@ async function runCoverageIntegration(opts: NycOptions) {
     stdio: 'inherit',
     env: process.env
   })
+
+  if (result.status) {
+    console.error('runCoverageIntegration failed with status code: ', result.status)
+    process.exit(1)
+  }
 
   if (result.error) {
     console.error('Failed to run integration tests with coverage:', result.error.message)
@@ -505,7 +510,7 @@ const parseCoverageOptions = (args: Array<string>): Omit<RunTaskCoverage, 'tag'>
         case 'all': type = 'ALL'; return
         case 'unit': type = 'UNIT'; return
         default: {
-          throw new Error(`Invalid --type=${matchType[1]}, expected: tape | native | both .`)
+          throw new Error(`Invalid --type=${matchType[1]}, expected: tape | native | integration | all | unit .`)
         }
       }
     }
