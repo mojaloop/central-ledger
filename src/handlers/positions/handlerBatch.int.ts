@@ -193,7 +193,7 @@ const buildPayerSideFxPayment = (transferId: string, commitRequestId: string) =>
     .parties(FX_FXP, FX_PAYEE)
     .transferId(transferId)
     .amount('10.00', 'USD')
-    .fx()
+    .fx(transferId)
     .build()
 })
 
@@ -833,7 +833,10 @@ describe('handlers/positions/handlerBatch', () => {
       )
       await processAsOneBatch([fxReserveMessage], 1)
       await payment.prepare()
-      await payment.fulfil()
+      // Custom fulfil, since we overwrote the fx message processing.
+      await handlerAll.fulfil(null, [payment.buildMessageFulfil('COMMITTED')])
+      await harness.drainMessages(3, transferId)
+
       assert.deepEqual((await getFxStateHistory(commitRequestId)).slice(-1), ['COMMITTED'])
 
       const notifications = await processAsOneBatch([fxReserveMessage], 0)
