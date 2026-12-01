@@ -510,6 +510,16 @@ stays there.
 | Health check | `/v2/health` | `/health`; the API process also answers `/v2/health` |
 | Rule scripts | `scripts/transferSettlementTemp` in the image | not in the image |
 | User | `app-user` | `ml-user` |
+| Default consumer group on `topic-notification-event` | `cs-group-notification-event` | `TESTONLY` |
+
+Keep the Kafka consumer groups the settlement handlers already use. The gross settlement and rules
+handlers read `topic-notification-event` with the settings under `KAFKA.CONSUMER.NOTIFICATION.EVENT`,
+and the default `group.id` in its `config.rdkafkaConf` differs between the two images. The Helm chart
+for central-settlement sets a group of its own for each handler, `cs-group-<name>-notification-event`.
+Before starting a handler from this image, set `group.id` to the group that handler consumed with. A
+handler that starts under a group with no committed offsets reads the topic from the oldest retained
+event, because `auto.offset.reset` is `earliest`, and processes those events again. The deferred
+settlement handler's group, `cs-group-deferredsettlement-close`, is the same in both images.
 
 ### Publishing a snapshot
 
@@ -526,14 +536,17 @@ The tag pipeline runs every gate and then publishes what the table above lists f
 ### Verifying an image
 
 The image is signed with [cosign](https://github.com/sigstore/cosign), keyless, by the CircleCI
-pipeline of this repository. Verify it by digest:
+pipeline of this repository. Verify it by digest against that pipeline's identity:
 
 ```bash
 cosign verify \
   --certificate-oidc-issuer "https://oidc.circleci.com/org/be4cb6f2-13d8-4695-a870-f39cdec0a408" \
-  --certificate-identity-regexp "^https://circleci\.com/api/v2/projects/.*/pipeline-definitions/.*$" \
+  --certificate-identity "https://circleci.com/api/v2/projects/43a3172f-a31b-41f3-b8fa-4b25953aa2cc/pipeline-definitions/6c849937-f930-5ccb-ba80-8cbafcbfc5c8" \
   mojaloop/central-ledger@sha256:<digest>
 ```
+
+The issuer is the Mojaloop organisation on CircleCI. The identity names this repository's CircleCI
+project and its pipeline definition, so a signature made by another project's pipeline is rejected.
 
 ### Potential problems
 
