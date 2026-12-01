@@ -32,7 +32,6 @@ The following documentation represents the services, APIs and endpoints responsi
     - [What is published](#what-is-published)
     - [Running the settlement service from the image](#running-the-settlement-service-from-the-image)
     - [Coming from mojaloop/central-settlement v17](#coming-from-mojaloopcentral-settlement-v17)
-    - [The latest tag of mojaloop/central-settlement](#the-latest-tag-of-mojaloopcentral-settlement)
     - [Publishing a snapshot](#publishing-a-snapshot)
     - [Verifying an image](#verifying-an-image)
     - [Potential problems](#potential-problems)
@@ -43,8 +42,8 @@ The following documentation represents the services, APIs and endpoints responsi
 
 This package is available as a pre-built docker image on Docker Hub: [https://hub.docker.com/r/mojaloop/central-ledger](https://hub.docker.com/r/mojaloop/central-ledger)
 
-The same image is also published as [mojaloop/central-settlement](https://hub.docker.com/r/mojaloop/central-settlement),
-to run the settlement service. See [Releases](#releases).
+The settlement service runs from this image too. `mojaloop/central-settlement` is no longer published.
+See [Releases](#releases).
 
 ### Build from Source
 
@@ -439,20 +438,20 @@ For more information on grype, refer to:
 CircleCI cuts the releases through the [mojaloop/build](https://github.com/mojaloop/ci-config-orb-build)
 orb. Nobody tags a release by hand.
 
-Each pipeline builds one Docker image, and a release publishes it under two names:
+A release publishes one Docker image, `mojaloop/central-ledger`, and that image carries two services:
+the ledger and the settlement service. They are released together, as one version of one image, and
+never one without the other.
 
-- `mojaloop/central-ledger` is the canonical name.
-- `mojaloop/central-settlement` is the same image under a second name. The settlement service was
-  released from the [central-settlement](https://github.com/mojaloop/central-settlement) repository up
-  to v17.5.4. Its code now lives in [src/settlement](./src/settlement) and runs from this image.
-
-For one git tag, both names carry the same image. Deploy the same version under both names.
+The settlement service was released from the
+[central-settlement](https://github.com/mojaloop/central-settlement) repository, as
+`mojaloop/central-settlement`, up to v17.5.4. Its code now lives in [src/settlement](./src/settlement)
+and runs from this image, and `mojaloop/central-settlement` is no longer published.
 
 ### What is published
 
-| Trigger | Docker tags, under both names | Also published |
+| Trigger | Docker tags of `mojaloop/central-ledger` | Also published |
 |---|---|---|
-| Merge to `main` | `vX.Y.Z`, and `latest` for `mojaloop/central-ledger` only ([why](#the-latest-tag-of-mojaloopcentral-settlement)) | `@mojaloop/central-ledger@X.Y.Z` on npm, a GitHub release |
+| Merge to `main` | `vX.Y.Z` and `latest` | `@mojaloop/central-ledger@X.Y.Z` on npm, a GitHub release |
 | A `vX.Y.Z-snapshot.N` tag pushed by hand (`hotfix`, `perf` and `tigerbeetle` work the same way) | `vX.Y.Z-snapshot.N` and `snapshot` | npm dist-tag `snapshot`, a GitHub prerelease |
 | A push to a `major/<name>`, `minor/<name>` or `patch/<name>` branch | `vX.Y.Z-<name>.N` and `<kind>-<name>` | npm dist-tag `<kind>-<name>` |
 
@@ -464,8 +463,7 @@ flowchart TD
     release -- "pushes the tag" --> gates2
     snap(["Snapshot tag pushed by hand"]) --> gates2
     gates2["Gates on the tagged commit<br/>Build saves one image to the workspace"]
-    gates2 --> ledger["Docker release<br/>mojaloop/central-ledger"]
-    gates2 --> settlement["Docker release (central-settlement)<br/>mojaloop/central-settlement, the same image"]
+    gates2 --> image["Docker release<br/>mojaloop/central-ledger: ledger and settlement"]
     gates2 --> npm["NPM release<br/>@mojaloop/central-ledger"]
 ```
 
@@ -473,16 +471,7 @@ On a merge to `main` the `Release` job runs `npm run release`:
 [standard-version](https://github.com/conventional-changelog/standard-version) picks the next version
 from the Conventional Commit types and updates `CHANGELOG.md`, and the `mojaloopci` account pushes the
 commit and the tag. The tag starts a second pipeline. It runs the same gates on the tagged commit and
-then publishes.
-
-The orb names the image after the repository and has no setting for a second name. The job in
-[.circleci/additional-workflows.yaml](./.circleci/additional-workflows.yaml) takes the image the gates
-ran against and publishes it as `mojaloop/central-settlement`. It appears in CircleCI as
-`Docker release (central-settlement)`, `Docker snapshot (central-settlement)` and
-`Docker prerelease (central-settlement)`, next to the orb's job of the same kind. The two names are
-published by separate jobs: when one fails, rerun the workflow from failed in CircleCI.
-
-To stop publishing the second name, delete that job and its three workflow entries from the file.
+then publishes the image those gates ran against.
 
 ### Running the settlement service from the image
 
@@ -508,25 +497,19 @@ affected. Remove this note with the fix.
 
 ### Coming from mojaloop/central-settlement v17
 
-| | v17.5.4 and earlier | v20 and later |
+A deployment that runs `mojaloop/central-settlement` switches to `mojaloop/central-ledger`, at the
+version it runs the ledger with. `mojaloop/central-settlement` stops at v17.5.4, and its `latest` tag
+stays there.
+
+| | `mojaloop/central-settlement` up to v17.5.4 | `mojaloop/central-ledger` from v20 |
 |---|---|---|
-| Built from | the central-settlement repository | this repository; the same image as `mojaloop/central-ledger` |
+| Built from | the central-settlement repository | this repository; the image the ledger runs from |
 | Commands | `node src/api/index.js`, `node src/handlers/index.js h --<handler>` | the commands in the table above |
 | Configuration | its own `config/default.json`, `CSET_` variables | this repository's `config/default.json`, `CLEDG_` variables |
 | Default port | 3007 | 3001 |
 | Health check | `/v2/health` | `/health`; the API process also answers `/v2/health` |
 | Rule scripts | `scripts/transferSettlementTemp` in the image | not in the image |
 | User | `app-user` | `ml-user` |
-
-### The latest tag of mojaloop/central-settlement
-
-`mojaloop/central-settlement:latest` still points at v17.5.4, the last image built from the
-central-settlement repository. A release from this repository publishes only the version tag under that
-name, because the v20 image is started and configured differently.
-
-To move `latest` with every release, remove the line `floating_tag: false` from the
-`Docker release (central-settlement)` entry in
-[.circleci/additional-workflows.yaml](./.circleci/additional-workflows.yaml).
 
 ### Publishing a snapshot
 
@@ -538,18 +521,18 @@ git push origin vX.Y.Z-snapshot.N
 ```
 
 The tag pipeline runs every gate and then publishes what the table above lists for a snapshot tag. The
-`snapshot` Docker tags and the `snapshot` npm dist-tag move to this build.
+`snapshot` Docker tag and the `snapshot` npm dist-tag move to this build.
 
 ### Verifying an image
 
-The images are signed with [cosign](https://github.com/sigstore/cosign), keyless, by the CircleCI
-pipeline of this repository. Verify either name by digest:
+The image is signed with [cosign](https://github.com/sigstore/cosign), keyless, by the CircleCI
+pipeline of this repository. Verify it by digest:
 
 ```bash
 cosign verify \
   --certificate-oidc-issuer "https://oidc.circleci.com/org/be4cb6f2-13d8-4695-a870-f39cdec0a408" \
   --certificate-identity-regexp "^https://circleci\.com/api/v2/projects/.*/pipeline-definitions/.*$" \
-  mojaloop/central-settlement@sha256:<digest>
+  mojaloop/central-ledger@sha256:<digest>
 ```
 
 ### Potential problems
