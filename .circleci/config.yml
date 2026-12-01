@@ -1,7 +1,7 @@
 version: 2.1
 setup: true
 orbs:
-  build: mojaloop/build@2.2.2
+  build: mojaloop/build@2.4.0
 workflows:
   setup:
     jobs:
@@ -10,3 +10,4 @@ workflows:
           filters:
             tags:
               only: /v\d+(\.\d+){2}(-[a-zA-Z-][0-9a-zA-Z-]*\.\d+)?/
+          docker_required_integration: false 
