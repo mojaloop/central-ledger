@@ -2,13 +2,9 @@ import assert from 'node:assert'
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
-import test, { run } from "node:test"
-import { tap, spec } from 'node:test/reporters'
-import Harness from './harness'
 import { mergeTapStreams } from './tap-stream'
-import { ResultTest, RunTask, RunTaskCoverage, RunTaskIntegration, RunTaskUnit, TagTask } from './types'
+import { ResultTest, RunTask, RunTaskAll, RunTaskIntegration, RunTaskUnit, TagTask } from './types'
 import { convertToXunit, findFiles } from './util'
-import { finished, pipeline } from 'node:stream/promises'
 
 /**
  * @file run.ts
@@ -23,14 +19,15 @@ export const TAPE_BIN = path.join(PROJECT_ROOT, 'node_modules/.bin/tape')
 export const TAP_XUNIT_BIN = path.join(PROJECT_ROOT, 'node_modules/.bin/tap-xunit')
 
 /**
- * @function exitWhenStdoutFlushed
+ * @function flushAndExit
  * @description Exit the process only once everything already queued on stdout has actually been
  *   written. `process.exit()` is synchronous, but writes to a non-TTY stdout (e.g. when piped into
  *   `tap-spec`) are not - calling it right after a large `console.log`/`write` can truncate that
  *   write mid-flight. Queuing an empty write and exiting in its callback guarantees everything
  *   enqueued before it has already drained, since a writable stream processes writes in order.
  */
-function exitWhenStdoutFlushed(code: number): void {
+function flushAndExit(code: number | null): void {
+  code ??= 0
   process.stdout.write('', () => process.exit(code))
 }
 
@@ -40,19 +37,17 @@ async function main() {
     switch (task.tag) {
       case 'TEST_UNIT': {
         const result = await runUnitTests(task)
-        exitWhenStdoutFlushed(result.exitCode)
+        flushAndExit(result.exitCode)
         break
       }
-      case 'TEST_COVERAGE': {
-        await runCoverage(task)
-        if (task.onlyReport) {
-          exitWhenStdoutFlushed(0)
-        }
-        return
-      }
       case 'TEST_INTEGRATION': {
-        const result = await runIntegrationTests(task)
-        exitWhenStdoutFlushed(result.exitCode)
+        const result = await runIntegrationTests()
+        flushAndExit(result.exitCode)
+        break
+      }
+      case 'TEST_ALL': {
+        const exitCode = await runAllTests(task)
+        flushAndExit(exitCode)
         break
       }
     }
@@ -65,9 +60,11 @@ async function main() {
 /**
  * @function runUnitTests
  * @description Run the unit tests based on the RunTaskUnit settings.
+ * Always collects coverage data to .nyc_output (without checking thresholds).
  */
 async function runUnitTests(task: RunTaskUnit): Promise<ResultTest> {
   let results: ResultTest
+
   switch (task.type) {
     case 'TAPE':
       console.error('==== Running Legacy (Tape) unit tests ====')
@@ -86,11 +83,11 @@ async function runUnitTests(task: RunTaskUnit): Promise<ResultTest> {
       // closed pipe. mergeTapStreams() below produces the one valid, flattened TAP document
       // that should actually reach stdout.
       console.error('==== Running Legacy (Tape) unit tests ====')
-      const resultsTape = await runUnitTestsTape({ silent: true })
-      assert(resultsTape.exitCode !== null, 'Encountered unknown error when runUnitTestsTape().')
+      const resultsTape = await runUnitTestsTape({ silent: true, noClean: false })
+      assert(resultsTape.exitCode !== null, 'Encountered unknown error when runUnitTestsTapeWithCoverage().')
       console.error('==== Running New (Native) unit tests ====')
-      const resultsNative = await runUnitTestsNative({ silent: true })
-      assert(resultsNative.exitCode !== null, 'Encountered unknown error when runUnitTestsNative().')
+      const resultsNative = await runUnitTestsNative({ silent: true, noClean: true })
+      assert(resultsNative.exitCode !== null, 'Encountered unknown error when runUnitTestsNativeWithCoverage().')
 
       const outputMerged = mergeTapStreams(resultsTape.output, resultsNative.output)
       const exitCodeMerged = [resultsTape, resultsNative].reduce((acc, result) => {
@@ -110,8 +107,6 @@ async function runUnitTests(task: RunTaskUnit): Promise<ResultTest> {
 
   if (task.output === 'XUNIT') {
     assert(task.outputPath, 'expected outputPath to be defined')
-
-    // Export to xunit.
     await convertToXunit(results.output, task.outputPath)
   }
 
@@ -119,137 +114,14 @@ async function runUnitTests(task: RunTaskUnit): Promise<ResultTest> {
 }
 
 /**
- * @function runCoverage
- * @description Run the unit tests while collecting coverage, and produce the coverage report.
- * See: https://github.com/istanbuljs/nyc#combining-reports-from-multiple-runs to understand the
- * approach here.
- */
-async function runCoverage(task: RunTaskCoverage): Promise<void> {
-  switch (task.type) {
-    case 'TAPE':
-      runCoverageTape({ silent: false, noClean: false })
-      break
-    case 'NATIVE':
-      runCoverageNative({ silent: false, noClean: false })
-      break
-    case 'BOTH':
-      // First run native check, but don't cleanup so we accumulate coverage between runs.
-      runCoverageTape({ silent: true, noClean: false })
-      runCoverageNative({ silent: true, noClean: true })
-      // Generate combined report.
-      spawnSync(NYC_BIN, ['report', '--reporter=lcov', '--reporter=text-summary'], {
-        cwd: PROJECT_ROOT,
-        stdio: 'inherit'
-      })
-      break
-  }
-
-  // Check coverage thresholds unless --only-report was specified.
-  if (!task.onlyReport) {
-    const checkResult = spawnSync(NYC_BIN, ['check-coverage'], {
-      cwd: PROJECT_ROOT,
-      stdio: 'inherit'
-    })
-    if (checkResult.status !== 0) {
-      process.exit(checkResult.status ?? 1)
-    }
-  }
-}
-
-type NycOptions = {
-  silent: boolean
-  noClean: boolean
-}
-
-/**
- * @function runCoverageTape
- * @description Run legacy tape tests under nyc coverage.
- */
-function runCoverageTape(opts: NycOptions): void {
-  const testFiles = findFiles(
-    path.join(PROJECT_ROOT, 'test/unit'),
-    '**/*.test.js'
-  ).map(file => path.join(PROJECT_ROOT, 'test/unit', file))
-
-  if (testFiles.length === 0) {
-    console.warn(`runCoverageTape() - no test files found.`)
-    return
-  }
-
-  const nycArgs: string[] = []
-  if (opts.silent) nycArgs.push('--silent')
-  if (opts.noClean) nycArgs.push('--no-clean')
-  if (!opts.silent) nycArgs.push('--reporter=lcov', '--reporter=text-summary')
-
-  const args = [...nycArgs, '--', TAPE_BIN, ...testFiles]
-  const result = spawnSync(NYC_BIN, args, {
-    cwd: PROJECT_ROOT,
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      NODE_OPTIONS: '-r ts-node/register'
-    }
-  })
-
-  if (result.error) {
-    console.error('Failed to run tape tests with coverage:', result.error.message)
-    process.exit(1)
-  }
-}
-
-/**
- * @function runCoverageNative
- * @description Run native Node.js tests under nyc coverage.
- */
-function runCoverageNative(opts: NycOptions): void {
-  const testFiles = findFiles(
-    path.join(PROJECT_ROOT, 'src'),
-    '**/*.unit.ts'
-  ).map(f => path.join(PROJECT_ROOT, 'src', f))
-
-  if (testFiles.length === 0) {
-    console.warn(`runCoverageNative() - no test files found.`)
-    return
-  }
-
-  const nycArgs: string[] = []
-  if (opts.silent) nycArgs.push('--silent')
-  if (opts.noClean) nycArgs.push('--no-clean')
-  if (!opts.silent) nycArgs.push('--reporter=lcov', '--reporter=text-summary')
-
-  const args = [
-    ...nycArgs,
-    '--',
-    process.execPath,
-    '--require', 'ts-node/register',
-    '--test',
-    '--test-reporter=tap',
-    ...testFiles
-  ]
-  const result = spawnSync(NYC_BIN, args, {
-    cwd: PROJECT_ROOT,
-    stdio: 'inherit',
-    env: process.env
-  })
-
-  if (result.error) {
-    console.error('Failed to run native tests with coverage:', result.error.message)
-    process.exit(1)
-  }
-}
-
-/**
  * @function runUnitTestsTape
- * @description Run the legacy unit tests written with tape.
  */
-async function runUnitTestsTape(opts: { silent?: boolean } = {}): Promise<ResultTest> {
+async function runUnitTestsTape(opts: { silent?: boolean, noClean?: boolean } = {}): Promise<ResultTest> {
   return new Promise((resolve) => {
     const testFiles = findFiles(
       path.join(PROJECT_ROOT, 'test/unit'),
       '**/*.test.js'
-    )
-      .map(file => path.join(PROJECT_ROOT, 'test/unit', file))
-
+    ).map(file => path.join(PROJECT_ROOT, 'test/unit', file))
 
     if (testFiles.length === 0) {
       console.warn(`runUnitTestsTape() - no test files found.`)
@@ -257,14 +129,11 @@ async function runUnitTestsTape(opts: { silent?: boolean } = {}): Promise<Result
       return
     }
 
-    // Run node directly with tape module to allow debugging.
-    const tapeEntry = path.join(PROJECT_ROOT, 'node_modules/tape/bin/tape')
-    const proc = spawn(process.execPath, [
-      '-r', 'ts-node/register',
-      '--inspect',
-      tapeEntry,
-      ...testFiles
-    ], {
+    const nycArgs: string[] = ['--silent', '--check-coverage=false']
+    if (opts.noClean) nycArgs.push('--no-clean')
+
+    const args = [...nycArgs, '--', TAPE_BIN, ...testFiles]
+    const proc = spawn(NYC_BIN, args, {
       cwd: PROJECT_ROOT,
       env: {
         ...process.env,
@@ -289,7 +158,7 @@ async function runUnitTestsTape(opts: { silent?: boolean } = {}): Promise<Result
     })
 
     proc.on('error', (err) => {
-      console.error('Failed to run legacy tests:', err.message)
+      console.error('Failed to run tape tests with coverage:', err.message)
       resolve({ output: '', exitCode: 1 })
     })
   })
@@ -297,9 +166,8 @@ async function runUnitTestsTape(opts: { silent?: boolean } = {}): Promise<Result
 
 /**
  * @function runUnitTestsNative
- * @description Run the unit tests with the native nodejs test suite.
  */
-async function runUnitTestsNative(opts: { silent?: boolean } = {}): Promise<ResultTest> {
+async function runUnitTestsNative(opts: { silent?: boolean, noClean?: boolean } = {}): Promise<ResultTest> {
   return new Promise((resolve) => {
     const testFiles = findFiles(
       path.join(PROJECT_ROOT, 'src'),
@@ -311,12 +179,19 @@ async function runUnitTestsNative(opts: { silent?: boolean } = {}): Promise<Resu
       return
     }
 
-    const proc = spawn(process.execPath, [
+    const nycArgs: string[] = ['--silent', '--check-coverage=false']
+    if (opts.noClean) nycArgs.push('--no-clean')
+
+    const args = [
+      ...nycArgs,
+      '--',
+      process.execPath,
       '--require', 'ts-node/register',
       '--test',
       '--test-reporter=tap',
       ...testFiles
-    ], {
+    ]
+    const proc = spawn(NYC_BIN, args, {
       cwd: PROJECT_ROOT,
       env: process.env,
       stdio: ['inherit', 'pipe', 'pipe']
@@ -338,17 +213,82 @@ async function runUnitTestsNative(opts: { silent?: boolean } = {}): Promise<Resu
     })
 
     proc.on('error', (err) => {
-      console.error('Failed to run native tests:', err.message)
+      console.error('Failed to run native tests with coverage:', err.message)
       resolve({ output: '', exitCode: 1 })
     })
   })
 }
 
 /**
- * @function runIntegrationTests
- * @description Runs the integration tests with the native nodejs test suite.
+ * @function runAllTests
+ * @description Run all tests, merge coverage, and check thresholds.
  */
-async function runIntegrationTests(task: RunTaskIntegration): Promise<ResultTest> {
+async function runAllTests(task: RunTaskAll): Promise<number> {
+  console.error('==== Running all tests with combined coverage. ====\n')
+
+  // Step 1: Run tape and native unit tests.
+  console.error('==== Step 1: Running unit tests. ====')
+  const resultTape = await runUnitTestsTape({ silent: true, noClean: false })
+  if (resultTape.exitCode !== 0) {
+    console.error('Tape unit tests failed')
+    console.log(resultTape.output)
+    return resultTape.exitCode ?? 1
+  }
+
+  const resultNative = await runUnitTestsNative({ silent: true, noClean: true })
+  if (resultNative.exitCode !== 0) {
+    console.error('Native unit tests failed')
+    console.log(resultNative.output)
+    return resultNative.exitCode ?? 1
+  }
+
+  // Merge and display unit test output
+  const unitOutput = mergeTapStreams(resultTape.output, resultNative.output)
+  console.log(unitOutput)
+  console.error('\n==== Unit tests passed ====\n')
+
+  // Step 2: Run integration tests.
+  console.error('==== Step 2: Running integration tests. ====')
+  const resultIntegration = await runIntegrationTests({ noClean: true })
+  if (resultIntegration.exitCode !== 0) {
+    console.error('Integration tests failed')
+    return resultIntegration.exitCode ?? 1
+  }
+  console.error('\n==== Integration tests passed ====\n')
+
+  // Step 3: Generate combined coverage report.
+  console.error('==== Step 3: Generating coverage report. ====')
+  const reportResult = spawnSync(NYC_BIN, ['report', '--reporter=lcov', '--reporter=text-summary'], {
+    cwd: PROJECT_ROOT,
+    stdio: 'inherit'
+  })
+  if (reportResult.status !== 0) {
+    console.error('Failed to generate coverage report')
+    return reportResult.status ?? 1
+  }
+
+  if (!task.onlyReport) {
+    console.error('\n==== Step 4: Checking coverage thresholds. ====')
+    const checkResult = spawnSync(NYC_BIN, ['check-coverage'], {
+      cwd: PROJECT_ROOT,
+      stdio: 'inherit'
+    })
+    if (checkResult.status !== 0) {
+      console.error('Coverage check failed.')
+      return checkResult.status ?? 1
+    }
+    console.error('Coverage thresholds met!')
+    return 0
+  }
+
+  console.error('\n==== Skipping coverage threshold check. ====')
+  return 0
+}
+
+/**
+ * @function runIntegrationTests
+ */
+async function runIntegrationTests(opts: { noClean?: boolean } = {}): Promise<ResultTest> {
   const files = findFiles(
     path.join(PROJECT_ROOT, 'src'),
     '**/*.int.ts'
@@ -358,39 +298,36 @@ async function runIntegrationTests(task: RunTaskIntegration): Promise<ResultTest
     return { output: '', exitCode: 0 }
   }
 
-  let exitCode = 0
+  return new Promise((resolve) => {
+    const nycArgs: string[] = ['--check-coverage=false']
+    if (opts.noClean) nycArgs.push('--no-clean')
 
-  process.once('uncaughtException', async (err) => {
-    console.error(`Uncaught exception:`, err)
-    process.exit(1)
-  })
+    const args = [
+      ...nycArgs,
+      '--',
+      process.execPath,
+      '--require', 'ts-node/register',
+      '--test',
+      '--test-reporter=spec',
+      '--test-concurrency=2',
+      ...files
+    ]
 
-  process.once('unhandledRejection', async (err) => {
-    console.error(`Unhandled rejection:`, err)
-    process.exit(1)
-  })
-
-  const testStream = run({
-    files,
-    // Run each test file in a separate process.
-    isolation: 'process',
-    // Tweak this depending on what resources we have.
-    concurrency: 2,
-  })
-    .on('test:fail', () => {
-      exitCode = 1
+    const proc = spawn(NYC_BIN, args, {
+      cwd: PROJECT_ROOT,
+      env: process.env,
+      stdio: 'inherit'
     })
 
-  const tapStream = testStream.compose(spec)
-  tapStream.pipe(process.stdout)
-  await finished(testStream)
+    proc.on('close', (code) => {
+      resolve({ output: '', exitCode: code })
+    })
 
-  // TODO: figure out how to export to xml to be compatible with circleci.
-
-  return {
-    output: '',
-    exitCode
-  }
+    proc.on('error', (err) => {
+      console.error('Failed to run integration tests with coverage:', err.message)
+      resolve({ output: '', exitCode: 1 })
+    })
+  })
 }
 
 const parseUnitTestOptions = (args: Array<string>): Omit<RunTaskUnit, 'tag'> => {
@@ -442,40 +379,25 @@ const parseUnitTestOptions = (args: Array<string>): Omit<RunTaskUnit, 'tag'> => 
   return { type, output, outputPath }
 }
 
-const parseCoverageOptions = (args: Array<string>): Omit<RunTaskCoverage, 'tag'> => {
-  let type = 'BOTH' as RunTaskUnit['type']
+const parseIntegrationOptions = (args: Array<string>): Omit<RunTaskIntegration, 'tag'> => {
+  return {
+
+  }
+}
+
+const parseOptionsAll = (args: Array<string>): Omit<RunTaskAll, 'tag'> => {
   let onlyReport = false
   args.forEach(arg => {
-    const matchType = arg.match(/--type=(.*)$/)
-    if (matchType) {
-      assert(matchType.length >= 2)
-      switch (matchType[1]) {
-        case 'tape': type = 'TAPE'; return
-        case 'native': type = 'NATIVE'; return
-        case 'both': type = 'BOTH'; return
-        default: {
-          throw new Error(`Invalid --type=${matchType[1]}, expected: tape | native | both .`)
-        }
-      }
-    }
-
     if (arg.match(/^--only-report$/)) {
       onlyReport = true
       return
     }
 
-    throw new Error(`unhandled arg: ${arg}. Supported args for coverage are:\n  --type=[tape|native|both]\n  --only-report .`)
+    throw new Error(`unhandled arg: ${arg}. Supported args for 'all' are:\n  --only-report`)
   })
 
   return {
-    type,
     onlyReport
-  }
-}
-
-const parseIntegrationOptions = (args: Array<string>): Omit<RunTaskIntegration, 'tag'> => {
-  return {
-
   }
 }
 
@@ -494,15 +416,6 @@ function parseOptions(args: Array<string>, _env: NodeJS.ProcessEnv): RunTask {
         ...options,
       }
     }
-    case 'coverage': {
-      tag = 'TEST_COVERAGE'
-      const options = parseCoverageOptions(args)
-
-      return {
-        tag,
-        ...options
-      }
-    }
     case 'integration': {
       tag = 'TEST_INTEGRATION'
       const options = parseIntegrationOptions(args)
@@ -515,6 +428,15 @@ function parseOptions(args: Array<string>, _env: NodeJS.ProcessEnv): RunTask {
     case 'functional': {
       throw new Error(`'${taskCommand}' not implemented.`)
     }
+    case 'all': {
+      tag = 'TEST_ALL'
+      const options = parseOptionsAll(args)
+
+      return {
+        tag,
+        ...options
+      }
+    }
     default: {
       throw new Error(`'${taskCommand}' not found.`)
     }
@@ -524,12 +446,11 @@ function parseOptions(args: Array<string>, _env: NodeJS.ProcessEnv): RunTask {
 const usage = `
 Usage:
 
-./testing/run.ts [unit | coverage | integration | functional]\n\n\
-  'unit'          : Run the unit tests.
-  'coverage'      : Run the unit tests then check coverage.
-  'integration'   : Run the integration tests.
+./testing/run.ts [unit | integration | functional | all]\n\n\
+  'unit'          : Run the unit tests (always collects coverage to .nyc_output).
+  'integration'   : Run the integration tests (always collects coverage to .nyc_output).
   'functional'    : *Preview - not yet implemented* Run the functional tests.
-
+  'all'           : Run all tests (unit + integration), generate coverage report, check thresholds.
 
   Examples:
 
@@ -539,18 +460,17 @@ Usage:
   # Run only the the legacy tape tests.
   ./testing/run.ts unit --type=tape
 
-  # Run all the tests, outputting xunit
-  ./testing/run.ts unit --output=xunit
-
-  # Run the unit tests then check for coverage (will exit != 0 if it fails.)
-  ./testing/run.ts coverage
-
-  # Run coverage report only (don't check thresholds)
-  ./testing/run.ts coverage --only-report
+  # Run all the tests, outputting xunit (coverage is always collected to .nyc_output)
+  ./testing/run.ts unit --output=xunit --outputPath=./test/results/xunit.xml
 
   # Run all of the integration tests.
   ./testing/run.ts integration
 
+  # Run all tests (unit + integration), merge coverage, and check thresholds.
+  ./testing/run.ts all
+
+  # Run all tests but only report coverage (don't check thresholds).
+  ./testing/run.ts all --only-report
 `
 
 main().catch((error) => {

@@ -25,7 +25,7 @@
 
  ******/
 
-export type TagTask = 'TEST_UNIT' | 'TEST_COVERAGE' | 'TEST_FUNCTIONAL' | 'TEST_INTEGRATION'
+export type TagTask = 'TEST_UNIT' | 'TEST_FUNCTIONAL' | 'TEST_INTEGRATION' | 'TEST_ALL'
 
 export type RunTask = {
   tag: 'TEST_UNIT',
@@ -34,16 +34,16 @@ export type RunTask = {
   /* If set, will write the output to this file. */
   outputPath?: string
 } | {
-  tag: 'TEST_COVERAGE',
-  type: 'TAPE' | 'NATIVE' | 'BOTH',
-  onlyReport: boolean
-} | {
   tag: 'TEST_INTEGRATION',
+} | {
+  tag: 'TEST_ALL',
+  /* If true, only report coverage without checking thresholds. */
+  onlyReport: boolean
 }
 
 export type RunTaskUnit = Extract<RunTask, { tag: 'TEST_UNIT' }>
-export type RunTaskCoverage = Extract<RunTask, { tag: 'TEST_COVERAGE' }>
 export type RunTaskIntegration = Extract<RunTask, { tag: 'TEST_INTEGRATION' }>
+export type RunTaskAll = Extract<RunTask, { tag: 'TEST_ALL' }>
 
 export type ResultTest = {
   output: string,
