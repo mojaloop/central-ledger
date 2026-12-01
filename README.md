@@ -28,7 +28,13 @@ The following documentation represents the services, APIs and endpoints responsi
   - [Development environment](#development-environment)
   - [Auditing Dependencies](#auditing-dependencies)
   - [Container Scans](#container-scans)
-  - [Automated Releases](#automated-releases)
+  - [Releases](#releases)
+    - [What is published](#what-is-published)
+    - [Running the settlement service from the image](#running-the-settlement-service-from-the-image)
+    - [Coming from mojaloop/central-settlement v17](#coming-from-mojaloopcentral-settlement-v17)
+    - [The latest tag of mojaloop/central-settlement](#the-latest-tag-of-mojaloopcentral-settlement)
+    - [Publishing a snapshot](#publishing-a-snapshot)
+    - [Verifying an image](#verifying-an-image)
     - [Potential problems](#potential-problems)
 
 ## Docker Image
@@ -36,6 +42,9 @@ The following documentation represents the services, APIs and endpoints responsi
 ### Official Packaged Release
 
 This package is available as a pre-built docker image on Docker Hub: [https://hub.docker.com/r/mojaloop/central-ledger](https://hub.docker.com/r/mojaloop/central-ledger)
+
+The same image is also published as [mojaloop/central-settlement](https://hub.docker.com/r/mojaloop/central-settlement),
+to run the settlement service. See [Releases](#releases).
 
 ### Build from Source
 
@@ -425,17 +434,123 @@ For more information on grype, refer to:
 
 - [Grype](https://github.com/anchore/grype)
 
-## Automated Releases
+## Releases
 
-As part of our CI/CD process, we use a combination of CircleCI, standard-version
-npm package and github-release CircleCI orb to automatically trigger our releases
-and image builds. This process essentially mimics a manual tag and release.
+CircleCI cuts the releases through the [mojaloop/build](https://github.com/mojaloop/ci-config-orb-build)
+orb. Nobody tags a release by hand.
 
-On a merge to main, CircleCI is configured to use the mojaloopci github account
-to push the latest generated CHANGELOG and package version number.
+Each pipeline builds one Docker image, and a release publishes it under two names:
 
-Once those changes are pushed, CircleCI will pull the updated main, tag and
-push a release triggering another subsequent build that also publishes a docker image.
+- `mojaloop/central-ledger` is the canonical name.
+- `mojaloop/central-settlement` is the same image under a second name. The settlement service was
+  released from the [central-settlement](https://github.com/mojaloop/central-settlement) repository up
+  to v17.5.4. Its code now lives in [src/settlement](./src/settlement) and runs from this image.
+
+For one git tag, both names carry the same image. Deploy the same version under both names.
+
+### What is published
+
+| Trigger | Docker tags, under both names | Also published |
+|---|---|---|
+| Merge to `main` | `vX.Y.Z`, and `latest` for `mojaloop/central-ledger` only ([why](#the-latest-tag-of-mojaloopcentral-settlement)) | `@mojaloop/central-ledger@X.Y.Z` on npm, a GitHub release |
+| A `vX.Y.Z-snapshot.N` tag pushed by hand (`hotfix`, `perf` and `tigerbeetle` work the same way) | `vX.Y.Z-snapshot.N` and `snapshot` | npm dist-tag `snapshot`, a GitHub prerelease |
+| A push to a `major/<name>`, `minor/<name>` or `patch/<name>` branch | `vX.Y.Z-<name>.N` and `<kind>-<name>` | npm dist-tag `<kind>-<name>` |
+
+```mermaid
+flowchart TD
+    merge([Merge to main]) --> gates1[Gates on main]
+    gates1 --> release["Release job: version bump, CHANGELOG, tag vX.Y.Z"]
+    release --> ghrel[GitHub release]
+    release -- "pushes the tag" --> gates2
+    snap(["Snapshot tag pushed by hand"]) --> gates2
+    gates2["Gates on the tagged commit<br/>Build saves one image to the workspace"]
+    gates2 --> ledger["Docker release<br/>mojaloop/central-ledger"]
+    gates2 --> settlement["Docker release (central-settlement)<br/>mojaloop/central-settlement, the same image"]
+    gates2 --> npm["NPM release<br/>@mojaloop/central-ledger"]
+```
+
+On a merge to `main` the `Release` job runs `npm run release`:
+[standard-version](https://github.com/conventional-changelog/standard-version) picks the next version
+from the Conventional Commit types and updates `CHANGELOG.md`, and the `mojaloopci` account pushes the
+commit and the tag. The tag starts a second pipeline. It runs the same gates on the tagged commit and
+then publishes.
+
+The orb names the image after the repository and has no setting for a second name. The job in
+[.circleci/additional-workflows.yaml](./.circleci/additional-workflows.yaml) takes the image the gates
+ran against and publishes it as `mojaloop/central-settlement`. It appears in CircleCI as
+`Docker release (central-settlement)`, `Docker snapshot (central-settlement)` and
+`Docker prerelease (central-settlement)`, next to the orb's job of the same kind. The two names are
+published by separate jobs: when one fails, rerun the workflow from failed in CircleCI.
+
+To stop publishing the second name, delete that job and its three workflow entries from the file.
+
+### Running the settlement service from the image
+
+| Process | Command |
+|---|---|
+| API: Admin routes, and Settlement routes under `/v2` | `npm run start:api` |
+| Deferred settlement handler | `npm run start:handlers -- h --deferredSettlement` |
+| Gross settlement handler | `npm run start:handlers -- h --grossSettlement` |
+| Rules handler | `npm run start:handlers -- h --rules` |
+
+- All processes read [config/default.json](./config/default.json) and the `CLEDG_` environment
+  variables described under [Configuration](#configuration).
+- The API process also runs the database migrations and registers every handler, unless
+  `CLEDG_MIGRATIONS__DISABLED=true` and `CLEDG_HANDLERS__DISABLED=true` are set.
+- Set [`ERROR_HANDLING_AJV_JOI_PARITY=true`](#error_handling_ajv_joi_parity) for the API process.
+- The image holds no settlement rule scripts. Mount them at `HANDLERS.SETTINGS.RULES.SCRIPTS_FOLDER`,
+  which is `./scripts/transferSettlementTemp` under `/opt/app` by default.
+
+Known issue: the Settlement API routes other than `/v2/health` answer 500, because
+`src/shared/setup.js` does not register the `enums` server method they call (see
+[#1317](https://github.com/mojaloop/central-ledger/pull/1317)). The settlement handlers are not
+affected. Remove this note with the fix.
+
+### Coming from mojaloop/central-settlement v17
+
+| | v17.5.4 and earlier | v20 and later |
+|---|---|---|
+| Built from | the central-settlement repository | this repository; the same image as `mojaloop/central-ledger` |
+| Commands | `node src/api/index.js`, `node src/handlers/index.js h --<handler>` | the commands in the table above |
+| Configuration | its own `config/default.json`, `CSET_` variables | this repository's `config/default.json`, `CLEDG_` variables |
+| Default port | 3007 | 3001 |
+| Health check | `/v2/health` | `/health`; the API process also answers `/v2/health` |
+| Rule scripts | `scripts/transferSettlementTemp` in the image | not in the image |
+| User | `app-user` | `ml-user` |
+
+### The latest tag of mojaloop/central-settlement
+
+`mojaloop/central-settlement:latest` still points at v17.5.4, the last image built from the
+central-settlement repository. A release from this repository publishes only the version tag under that
+name, because the v20 image is started and configured differently.
+
+To move `latest` with every release, remove the line `floating_tag: false` from the
+`Docker release (central-settlement)` entry in
+[.circleci/additional-workflows.yaml](./.circleci/additional-workflows.yaml).
+
+### Publishing a snapshot
+
+A snapshot publishes a branch without releasing it:
+
+```bash
+npm run snapshot                          # commits the version bump and creates the tag vX.Y.Z-snapshot.N
+git push origin vX.Y.Z-snapshot.N
+```
+
+The tag pipeline runs every gate and then publishes what the table above lists for a snapshot tag. The
+`snapshot` Docker tags and the `snapshot` npm dist-tag move to this build.
+
+### Verifying an image
+
+The images are signed with [cosign](https://github.com/sigstore/cosign), keyless, by the CircleCI
+pipeline of this repository. Verify either name by digest:
+
+```bash
+cosign verify \
+  --certificate-oidc-issuer "https://oidc.circleci.com/org/be4cb6f2-13d8-4695-a870-f39cdec0a408" \
+  --certificate-identity-regexp "^https://circleci\.com/api/v2/projects/.*/pipeline-definitions/.*$" \
+  mojaloop/central-settlement@sha256:<digest>
+```
 
 ### Potential problems
 
