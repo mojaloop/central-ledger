@@ -29,7 +29,6 @@ import assert from 'assert'
 import { execAsync } from '../exec-async'
 import Logger from '@mojaloop/central-services-logger'
 import { randomAvailablePort } from '../util'
-import { HarnessOptions } from '../harness'
 import path from 'node:path'
 import fs, { createWriteStream } from 'node:fs'
 import os from 'node:os'
@@ -38,10 +37,11 @@ import { Transform } from 'node:stream'
 import { Readable } from 'stream'
 import { pipeline } from 'stream/promises'
 import { ChildProcess, spawn } from 'node:child_process'
+import { DependencyOptions } from './harness'
 
 const logger = Logger.child({ scope: 'harness' })
 
-interface HarnessOptionsTigerBeetle extends HarnessOptions {
+interface DependencyOptionsTigerBeetle extends DependencyOptions {
   pathToBinary: string,
 
   /**
@@ -92,16 +92,16 @@ export class TigerBeetle {
     }
   ]
 
-  constructor(private options: HarnessOptionsTigerBeetle) {
+  constructor(private options: DependencyOptionsTigerBeetle) {
     assert(options)
-    assert(options.id)
+    assert(options.harnessId)
     assert(options.pathToBinary)
 
     if (options.version !== '0.17.9') {
       throw new Error(`Currently only TigerBeetle verion '0.17.9' is supported.`)
     }
 
-    this.dataFileName = `0_0.${options.id}.tigerbeetle`
+    this.dataFileName = `0_0.${options.harnessId}.tigerbeetle`
     this.pathToDataFiles = this.options.dataDirs.map(dir => path.join(dir, this.dataFileName))
     this.pathToBinary = options.pathToBinary
   }

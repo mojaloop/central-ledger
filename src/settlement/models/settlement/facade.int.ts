@@ -61,7 +61,7 @@
 import { after, before, describe, it, mock } from 'node:test'
 import assert from 'node:assert'
 
-import Harness, { MojaloopKafkaMessage } from '../../../testing/harness'
+import Harness, { MojaloopKafkaMessage } from '../../../testing/harness/harness'
 import * as ApiHelpers from '../../../testing/api-helpers'
 import { waitForLastMessage } from '../../../testing/util'
 import ParticipantService from '../../../domain/participant'

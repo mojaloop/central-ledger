@@ -3,11 +3,10 @@ import assert from 'node:assert'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createServer } from 'node:net';
-import { Request, ReqRefDefaults } from '@hapi/hapi';
-import { Snapshot } from './snapshot';
-import type Harness from './harness'
-import type { MojaloopKafkaMessage } from './harness'
+import { createServer } from 'node:net'
+import { Request, ReqRefDefaults } from '@hapi/hapi'
+import { Snapshot } from './snapshot'
+import Harness, { MojaloopKafkaMessage } from './harness/harness'
 
 export const PROJECT_ROOT = path.resolve(__dirname, '../..')
 
