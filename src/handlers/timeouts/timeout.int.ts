@@ -42,7 +42,7 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert'
 
-import Harness, { MojaloopKafkaMessage } from '../../testing/harness'
+import Harness, { MojaloopKafkaMessage } from '../../testing/harness/harness'
 import * as ApiHelpers from '../../testing/api-helpers'
 import { assertPositionDiff, sleepSeconds } from '../../testing/util'
 import { overrideForTesting } from '../../lib/config'

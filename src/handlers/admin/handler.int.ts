@@ -28,7 +28,7 @@ import { after, before, describe, it } from "node:test"
 import assert from "node:assert"
 import { Enum } from '@mojaloop/central-services-shared'
 
-import Harness from '../../testing/harness'
+import Harness from '../../testing/harness/harness'
 import * as ApiHelpers from '../../testing/api-helpers'
 import PRNG from '../../testing/prng'
 import { assertPositionDiff } from "../../testing/util"
