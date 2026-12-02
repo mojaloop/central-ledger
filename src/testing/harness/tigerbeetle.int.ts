@@ -39,7 +39,7 @@ describe('harness/tigerbeetle', () => {
       tb = new TigerBeetle({
         id: 11,
         pathToBinary: '.tigerbeetle/tigerbeetle',
-        dataDirs: [`/Volumes/RAMDisk/`, './tigerbeetle'],
+        dataDirs: [`/Volumes/RAMDisk/`, '.tigerbeetle'],
         version: '0.17.9'
       })
 
