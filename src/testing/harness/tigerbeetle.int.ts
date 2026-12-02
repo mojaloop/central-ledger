@@ -26,42 +26,51 @@
  ******/
 
 import { describe, it } from 'node:test'
-import { createClient, id } from 'tigerbeetle-node'
+import { CreateAccountStatus, createClient, id } from 'tigerbeetle-node'
 import { TigerBeetle } from './tigerbeetle'
+import assert from 'node:assert'
 
 describe('harness/tigerbeetle', () => {
   it('downloads and starts TigerBeetle', async () => {
-    const tb = new TigerBeetle({
-      id: 11,
-      pathToBinary: '.tigerbeetle/tigerbeetle',
-      dataDirs: [`/Volumes/RAMDisk/`, './tigerbeetle'],
-      version: '0.17.9'
-    })
+    let tb
+    let client
 
-    await tb.up()
-    const client = createClient({
-      cluster_id: 0n,
-      replica_addresses: [tb.connectionOptions.port]
-    })
-    const account = {
-      id: id(),
-      debits_pending: 0n,
-      debits_posted: 0n,
-      credits_pending: 0n,
-      credits_posted: 0n,
-      user_data_128: 0n,
-      user_data_64: 0n,
-      user_data_32: 0,
-      reserved: 0,
-      ledger: 1,
-      code: 718,
-      flags: 0,
-      timestamp: 0n,
-    };
-    const account_results = await client.createAccounts([account]);
-    console.log('account_results', account_results)
+    try {
+      tb = new TigerBeetle({
+        id: 11,
+        pathToBinary: '.tigerbeetle/tigerbeetle',
+        dataDirs: [`/Volumes/RAMDisk/`, './tigerbeetle'],
+        version: '0.17.9'
+      })
 
-    client.destroy()
-    await tb.down()
+      await tb.up()
+      client = createClient({
+        cluster_id: 0n,
+        replica_addresses: [tb.connectionOptions.port]
+      })
+      const account = {
+        id: id(),
+        debits_pending: 0n,
+        debits_posted: 0n,
+        credits_pending: 0n,
+        credits_posted: 0n,
+        user_data_128: 0n,
+        user_data_64: 0n,
+        user_data_32: 0,
+        reserved: 0,
+        ledger: 1,
+        code: 718,
+        flags: 0,
+        timestamp: 0n,
+      };
+      const account_results = await client.createAccounts([account]);
+      assert.equal(account_results.length, 1)
+      assert.equal(account_results[0].status, CreateAccountStatus.created)
+    } catch (err) {
+      throw err
+    } finally {
+      if (client) client.destroy()
+      if (tb) await tb.down()
+    }
   })
 })

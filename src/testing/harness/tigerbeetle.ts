@@ -25,7 +25,7 @@
 
  ******/
 
-import assert from 'assert'
+import assert from 'node:assert'
 import { execAsync } from '../exec-async'
 import Logger from '@mojaloop/central-services-logger'
 import { randomAvailablePort } from '../util'
@@ -98,7 +98,7 @@ export class TigerBeetle {
     assert(options.pathToBinary)
 
     if (options.version !== '0.17.9') {
-      throw new Error(`Currently only TigerBeetle verion '0.17.9' is supported.`)
+      throw new Error(`Currently only TigerBeetle version '0.17.9' is supported.`)
     }
 
     this.dataFileName = `0_0.${options.id}.tigerbeetle`
@@ -150,7 +150,8 @@ export class TigerBeetle {
     if (this.child) {
       await new Promise<void>(resolve => {
         if (!this.child) return
-
+        
+        if (this.child.exitCode !== null || this.child.signalCode !== null) return resolve()
         this.child.on('exit', () => resolve())
         this.child.kill('SIGTERM')
       })
@@ -201,7 +202,7 @@ export class TigerBeetle {
 
       this.logger.info(`createDataFileIfNotExists() - no datafile found at ${dataDir}. `
         + `Creating a new one with\n`
-        + `'tigerbeetle format --cluster=0 --replica=0 --replia-count=1 --development ${pathToDataFile}'.`
+        + `'tigerbeetle format --cluster=0 --replica=0 --replica-count=1 --development ${pathToDataFile}'.`
       )
       try {
         const {stderr} = await execAsync(`${this.pathToBinary} format --cluster=0 ` +
@@ -243,7 +244,7 @@ export class TigerBeetle {
     // Download while calculating the hash as we go. Append the harnessId so racing downloads
     // don't delete eachother's files.
     const toZipDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tmp-'))
-    const toZip = path.join(toZipDir, 'tigerbeele.zip')
+    const toZip = path.join(toZipDir, 'tigerbeetle.zip')
     const toUnzip = path.join(toZipDir, 'tigerbeetle')
     await pipeline(
       Readable.fromWeb(response.body),
@@ -301,6 +302,7 @@ export class TigerBeetle {
             break;
           case "win32":
             suffix = 'x86_64-windows.zip'
+            break;
           default:
             throw new Error(`getRelease() unsupported arch: ${process.arch} + platform: ${process.platform}`)
         }
