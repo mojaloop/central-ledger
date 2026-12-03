@@ -15,5 +15,12 @@ reject: [
   "@mojaloop/central-services-logger",
   "@mojaloop/central-services-shared",
   "@mojaloop/central-services-stream",
-  "@mojaloop/database-lib"
+  "@mojaloop/database-lib",
+
+  # There's no real need to update the TigerBeetle client on a regular basis. It has no 
+  # dependencies so there is no added security benefit from doing weekly updates.
+  # Conversely, regularly updating the client will cause integrations that use TigerBeetle 
+  # to break since  the server is backwards compatible with old releases, but won't support newer
+  # releases.
+  "tigerbeetle-node"
 ]
