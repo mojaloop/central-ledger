@@ -5,6 +5,7 @@ const Sinon = require('sinon')
 const Participant = require('../../../../src/domain/participant')
 const Transfer = require('../../../../src/domain/transfer')
 const FxTransferModel = require('../../../../src/models/fxTransfer')
+const FxTransferStateChangeModel = require('../../../../src/models/fxTransfer/stateChange')
 const Validator = require('../../../../src/handlers/transfers/validator')
 const CryptoConditions = require('../../../../src/cryptoConditions')
 const Enum = require('@mojaloop/central-services-shared').Enum
@@ -84,6 +85,8 @@ Test('transfer validator', validatorTest => {
     sandbox.stub(CryptoConditions, 'validateCondition')
     sandbox.stub(Transfer, 'getTransferParticipant')
     sandbox.stub(FxTransferModel.fxTransfer, 'getFxTransferParticipant')
+    sandbox.stub(FxTransferModel.fxTransfer, 'getAllDetailsByCommitRequestIdForProxiedFxTransfer')
+    sandbox.stub(FxTransferStateChangeModel, 'getByCommitRequestId')
     test.end()
   })
 
@@ -259,6 +262,130 @@ Test('transfer validator', validatorTest => {
       test.equal(validationPassed, true)
       test.ok(Participant.getByName.calledWith('fx_dfsp1'))
       test.ok(Participant.getByName.calledWith('fx_dfsp2'))
+      test.end()
+    })
+
+    // A transfer whose id is the determiningTransferId of a conversion, as cyril reports it: the
+    // conversion is on the watch list, and only the payee's account is checked.
+    const NOT_CONVERSION_INITIATOR = 'Payer FSP should match the initiating FSP of the related FX Transfer'
+    const linkedToConversion = () => ({
+      determiningTransferExistsInWatchList: true,
+      watchListRecords: [{ commitRequestId: fxPayload.commitRequestId }],
+      participantCurrencyValidationList: [{ participantName: 'dfsp2', currencyId: 'USD' }]
+    })
+    const givenConversion = (conversion, transferStateId = Enum.Transfers.TransferInternalState.RECEIVED_FULFIL_DEPENDENT) => {
+      FxTransferModel.fxTransfer.getAllDetailsByCommitRequestIdForProxiedFxTransfer
+        .withArgs(fxPayload.commitRequestId).resolves(conversion)
+      FxTransferStateChangeModel.getByCommitRequestId
+        .withArgs(fxPayload.commitRequestId).resolves({ transferStateId })
+    }
+    // The payer is in another scheme and reached through proxyId, as calculateProxyObligation reports it.
+    const payerBehindProxy = (proxyId) => ({
+      isInitiatingFspProxy: true,
+      isCounterPartyFspProxy: false,
+      initiatingFspProxyOrParticipantId: { inScheme: false, proxyId, name: payload.payerFsp },
+      counterPartyFspProxyOrParticipantId: { inScheme: true, proxyId: null, name: payload.payeeFsp }
+    })
+
+    validatePrepareTest.test('pass validation for a determining transfer prepared by the payer that requested the conversion', async (test) => {
+      Participant.getByName.returns(Promise.resolve({ isActive: true }))
+      Participant.getAccountByNameAndCurrency.returns(Promise.resolve({ currencyIsActive: true }))
+      CryptoConditions.validateCondition.returns(true)
+      givenConversion({ initiatingFspName: 'dfsp1', externalInitiatingFspName: null, counterPartyFspName: 'fxp1' })
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, headers, false, linkedToConversion())
+      test.equal(validationPassed, true)
+      test.deepEqual(reasons, [])
+      test.end()
+    })
+
+    validatePrepareTest.test('pass validation for a determining transfer prepared through a proxy by the payer that requested the conversion', async (test) => {
+      Participant.getAccountByNameAndCurrency.returns(Promise.resolve({ currencyIsActive: true }))
+      payload.payerFsp = 'external_dfsp1'
+      givenConversion({ initiatingFspName: 'proxy1', externalInitiatingFspName: 'external_dfsp1', counterPartyFspName: 'fxp1' })
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, headers, false, linkedToConversion(), payerBehindProxy('proxy1'))
+      test.equal(validationPassed, true)
+      test.deepEqual(reasons, [])
+      test.end()
+    })
+
+    validatePrepareTest.test('fail validation for a determining transfer prepared by a payer that did not request the conversion', async (test) => {
+      Participant.getByName.returns(Promise.resolve({ isActive: true }))
+      Participant.getAccountByNameAndCurrency.returns(Promise.resolve({ currencyIsActive: true }))
+      CryptoConditions.validateCondition.returns(true)
+      givenConversion({ initiatingFspName: 'dfsp3', externalInitiatingFspName: null, counterPartyFspName: 'fxp1' })
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, headers, false, linkedToConversion())
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, [NOT_CONVERSION_INITIATOR])
+      test.ok(FxTransferStateChangeModel.getByCommitRequestId.notCalled, 'the state of the conversion is not read')
+      test.end()
+    })
+
+    validatePrepareTest.test('fail validation for a determining transfer prepared by the FXP of the conversion', async (test) => {
+      Participant.getByName.returns(Promise.resolve({ isActive: true }))
+      Participant.getAccountByNameAndCurrency.returns(Promise.resolve({ currencyIsActive: true }))
+      CryptoConditions.validateCondition.returns(true)
+      payload.payerFsp = 'fxp1'
+      headers['fspiop-source'] = 'fxp1'
+      givenConversion({ initiatingFspName: 'dfsp1', externalInitiatingFspName: null, counterPartyFspName: 'fxp1' })
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, headers, false, linkedToConversion())
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, [NOT_CONVERSION_INITIATOR])
+      test.end()
+    })
+
+    validatePrepareTest.test('fail validation for a determining transfer when its conversion is not found', async (test) => {
+      Participant.getByName.returns(Promise.resolve({ isActive: true }))
+      Participant.getAccountByNameAndCurrency.returns(Promise.resolve({ currencyIsActive: true }))
+      CryptoConditions.validateCondition.returns(true)
+      givenConversion(undefined)
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, headers, false, linkedToConversion())
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, [NOT_CONVERSION_INITIATOR])
+      test.end()
+    })
+
+    validatePrepareTest.test('fail validation for a determining transfer prepared through the same proxy by another DFSP', async (test) => {
+      Participant.getAccountByNameAndCurrency.returns(Promise.resolve({ currencyIsActive: true }))
+      payload.payerFsp = 'external_dfsp2'
+      givenConversion({ initiatingFspName: 'proxy1', externalInitiatingFspName: 'external_dfsp1', counterPartyFspName: 'fxp1' })
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, headers, false, linkedToConversion(), payerBehindProxy('proxy1'))
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, [NOT_CONVERSION_INITIATOR])
+      test.end()
+    })
+
+    validatePrepareTest.test('fail validation for a determining transfer prepared by a proxy for a conversion requested by a DFSP behind it', async (test) => {
+      Participant.getByName.returns(Promise.resolve({ isActive: true }))
+      Participant.getAccountByNameAndCurrency.returns(Promise.resolve({ currencyIsActive: true }))
+      CryptoConditions.validateCondition.returns(true)
+      payload.payerFsp = 'proxy1'
+      headers['fspiop-source'] = 'proxy1'
+      givenConversion({ initiatingFspName: 'proxy1', externalInitiatingFspName: 'external_dfsp1', counterPartyFspName: 'fxp1' })
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, headers, false, linkedToConversion())
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, [NOT_CONVERSION_INITIATOR])
+      test.end()
+    })
+
+    validatePrepareTest.test('fail validation for a determining transfer when its conversion is not fulfilled', async (test) => {
+      Participant.getByName.returns(Promise.resolve({ isActive: true }))
+      Participant.getAccountByNameAndCurrency.returns(Promise.resolve({ currencyIsActive: true }))
+      CryptoConditions.validateCondition.returns(true)
+      givenConversion(
+        { initiatingFspName: 'dfsp1', externalInitiatingFspName: null, counterPartyFspName: 'fxp1' },
+        Enum.Transfers.TransferInternalState.RESERVED
+      )
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, headers, false, linkedToConversion())
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, ['Related FX Transfer is not fulfilled'])
       test.end()
     })
 

@@ -216,6 +216,18 @@ const validatePrepare = async (payload, headers, isFx = false, determiningTransf
       if (isFx) {
         throw ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.NOT_IMPLEMENTED)
       } else {
+        // The transfer is paid out of the conversion, so only the payer that requested it may use it.
+        // A payer in another scheme was recorded as its proxy, plus its own name as an external participant.
+        const fxTransferRecord = await FxTransferModel.fxTransfer.getAllDetailsByCommitRequestIdForProxiedFxTransfer(watchListRecord.commitRequestId)
+        const [payerParticipant, payerExternal] = proxyObligation?.isInitiatingFspProxy
+          ? [proxyObligation.initiatingFspProxyOrParticipantId.proxyId, payload.payerFsp]
+          : [payload.payerFsp, null]
+        if (!fxTransferRecord || fxTransferRecord.initiatingFspName !== payerParticipant ||
+          (fxTransferRecord.externalInitiatingFspName ?? null) !== payerExternal) {
+          reasons.push('Payer FSP should match the initiating FSP of the related FX Transfer')
+          validationPassed = false
+          return { validationPassed, reasons }
+        }
         // Check the transfer state of commitRequestId
         const latestFxTransferStateChange = await FxTransferStateChangeModel.getByCommitRequestId(watchListRecord.commitRequestId)
         if (latestFxTransferStateChange.transferStateId !== Enum.Transfers.TransferInternalState.RECEIVED_FULFIL_DEPENDENT) {
