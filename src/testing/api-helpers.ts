@@ -273,6 +273,8 @@ export interface PaymentOptions {
   date: Date,
   expirySeconds: number,
   fx: boolean,
+  /** The proxy that forwards the payer's prepare, when the payer is in another scheme. */
+  payerProxy?: string
   /** The proxy that forwards the payee's callbacks, when the payee is in another scheme. */
   payeeProxy?: string
 }
@@ -304,7 +306,8 @@ export class Payment {
         currency: this.options.amountComplex.currency,
       },
       date: this.options.date,
-      expirySeconds: this.options.expirySeconds
+      expirySeconds: this.options.expirySeconds,
+      payerProxy: this.options.payerProxy
     }
     const postTransfer = buildMojaloopPostTransfer(params)
     const messageKafka = buildMessagePrepare(this.options.harness, postTransfer)
@@ -409,6 +412,7 @@ export class PaymentBuilder {
   private _date: Date = new Date();
   private expirySeconds: number = 30;
   private _fx: boolean = false
+  private _payerProxy?: string
   private _payeeProxy?: string
   private _linkedCommitRequestId: string | undefined = undefined
   private amountComplex: {
@@ -459,6 +463,16 @@ export class PaymentBuilder {
   }
 
   /**
+   * The payer is in another scheme, and its prepare is forwarded by this proxy, which sets
+   * `fspiop-proxy` on it, as the inter-scheme proxy adapter does.
+   */
+  payerProxy(proxyId: string): this {
+    this._payerProxy = proxyId
+
+    return this
+  }
+
+  /**
    * The payee is in another scheme, and its callbacks are forwarded by this proxy, which sets
    * `fspiop-proxy` on them, as the inter-scheme proxy adapter does.
    */
@@ -491,6 +505,7 @@ export class PaymentBuilder {
       date: this._date,
       expirySeconds: this.expirySeconds,
       fx: this._fx,
+      payerProxy: this._payerProxy,
       payeeProxy: this._payeeProxy,
       linkedCommitRequestId: this._linkedCommitRequestId,
     }
@@ -514,6 +529,8 @@ export interface ForexOptions {
   targetAmountComplex: { amount: string, currency: string }
   date: Date,
   expirySeconds: number,
+  /** The proxy that forwards the initiating FSP's prepare, when the initiating FSP is in another scheme. */
+  initiatingProxy?: string
   /** The proxy that forwards the FXP's callbacks, when the FXP is in another scheme. */
   counterPartyProxy?: string
 }
@@ -550,6 +567,7 @@ export class Forex {
       condition: '8x04dj-RKEtfjStajaKXKJ5eL1mWm9iG2ltEKvEDOHc',
       date: this.options.date,
       expirySeconds: this.options.expirySeconds,
+      initiatingProxy: this.options.initiatingProxy,
     }
 
     const messageApi = buildMojaloopPostFxTransfer(params)
@@ -694,6 +712,17 @@ export class ForexBuilder {
   }
 
   /**
+   * The initiating FSP is in another scheme, and its prepare is forwarded by this proxy, which sets
+   * `fspiop-proxy` on it, as the inter-scheme proxy adapter does.
+   */
+  initiatingProxy(proxyId: string): this {
+    assert(proxyId)
+    this._initiatingProxy = proxyId
+
+    return this
+  }
+
+  /**
    * The FXP is in another scheme, and its callbacks are forwarded by this proxy, which sets
    * `fspiop-proxy` on them, as the inter-scheme proxy adapter does.
    */
@@ -719,6 +748,7 @@ export class ForexBuilder {
   } = { amount: '100.00', currency: 'USD' }
   private _date: Date = new Date();
   private _expirySeconds: number = 30
+  private _initiatingProxy?: string
   private _counterPartyProxy?: string
 
   build(): Forex {
@@ -739,6 +769,7 @@ export class ForexBuilder {
       targetAmountComplex: this._targetAmountComplex,
       date: this._date,
       expirySeconds: this._expirySeconds,
+      initiatingProxy: this._initiatingProxy,
       counterPartyProxy: this._counterPartyProxy,
     }
 
@@ -755,7 +786,9 @@ export interface PostTransferBuilderParams {
     currency: string,
   }
   date: Date,
-  expirySeconds: number
+  expirySeconds: number,
+  /** Set as `fspiop-proxy` when the payer's prepare is forwarded by a proxy. */
+  payerProxy?: string
 }
 
 export interface PostFxTransferBuilderParams {
@@ -798,6 +831,8 @@ export interface PostFxTransferBuilderParams {
   condition: string
   date: Date
   expirySeconds: number
+  /** Set as `fspiop-proxy` when the initiating FSP's prepare is forwarded by a proxy. */
+  initiatingProxy?: string
 }
 
 export interface MockQuoteILPResponse {
@@ -959,6 +994,7 @@ export function buildMojaloopPostTransfer(params: PostTransferBuilderParams): Tr
     Date: dateStr,
     'fspiop-source': params.payerFsp,
     'fspiop-destination': params.payeeFsp,
+    ...proxyHeader(params.payerProxy),
     // not sure if we need this one
     Host: 'ml-api-adapter.local',
   }
@@ -1007,6 +1043,7 @@ export function buildMojaloopPostFxTransfer(params: PostFxTransferBuilderParams)
     Date: dateStr,
     'fspiop-source': params.initiatingFsp,
     'fspiop-destination': params.counterPartyFsp,
+    ...proxyHeader(params.initiatingProxy),
     Host: 'ml-api-adapter.local',
   }
 

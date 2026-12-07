@@ -4,10 +4,15 @@
   // Only use one of ["low": true, "moderate": true, "high": true, "critical": true]
   "moderate": true,
   "allowlist": [ // NOTE: Please add as much information as possible to any items added to the allowList
-    // GHSA-fc5q-39xc-vjpf (CVE-2026-112366): picomatch <=4.0.7 ReDoS via repeated extglobs. No patched version yet.
-    // Risk: needs an attacker-supplied glob pattern. The only runtime use is require-glob with a fixed pattern
-    // (src/settlement/handlers/register.js); all other paths are dev tooling.
-    // Remove once picomatch publishes a fix.
-    "GHSA-fc5q-39xc-vjpf"
+    // GHSA-c6wh-w8c3-cv3g: glob <=14.0.5, an absolute `ignore` pattern is bypassed when the root/cwd path contains
+    // braces (CVSS 0). Fixed only from glob 14.0.6; glob 9+ changed its API, so these glob 6.x/7.x users can't be
+    // overridden. Only these dev/test-tooling paths are allowed; none is in the runtime image, and none passes
+    // an absolute `ignore` pattern with a braced cwd. Other glob paths are fixed by the `glob@10`/`glob@13` overrides.
+    // Remove once tape, tapes and eslint (flat-cache > rimraf) move to glob >=14.0.6.
+    "GHSA-c6wh-w8c3-cv3g|tape>glob",
+    "GHSA-c6wh-w8c3-cv3g|tapes>glob",
+    "GHSA-c6wh-w8c3-cv3g|eslint>file-entry-cache>flat-cache>rimraf>glob>",
+    "GHSA-c6wh-w8c3-cv3g|eslint-config-standard-jsx>eslint>file-entry-cache>flat-cache>rimraf>glob>",
+    "GHSA-c6wh-w8c3-cv3g|standard>eslint-config-standard>eslint>file-entry-cache>flat-cache>rimraf>glob"
   ]
 }
