@@ -1,5 +1,5 @@
 import { describe, it } from "node:test";
-import Harness from "./harness"
+import Harness from "./harness/harness"
 import { sleepSeconds } from "./util";
 import { Consumer, Producer } from "./kafka";
 const ProducerLegacy = require('@mojaloop/central-services-stream').Util.Producer
@@ -26,7 +26,7 @@ describe('producer benchmark', () => {
   it('[node-rdkafka] connects and produces poll interval', async () => {
     await harness.up()
 
-    const broker = `localhost:${harness.redpandaConnectionOptions.port}`
+    const broker = `localhost:${harness.connectionOptionsRedpanda.port}`
     const producer = new Producer(broker)
 
     try {
@@ -79,7 +79,7 @@ describe('producer benchmark', () => {
             topicName: 'thingo',
           },
           rdkafkaConf: {
-            "metadata.broker.list": `localhost:${harness.redpandaConnectionOptions.port}`,
+            "metadata.broker.list": `localhost:${harness.connectionOptionsRedpanda.port}`,
             "client.id": "test-client",
             "event_cb": true,
             "dr_cb": true,
@@ -127,7 +127,7 @@ describe('producer benchmark', () => {
 
 describe('consumer benchmark', () => {
   const produceMessages = async () => {
-    const broker = `localhost:${harness.redpandaConnectionOptions.port}`
+    const broker = `localhost:${harness.connectionOptionsRedpanda.port}`
     const producer = new Producer(broker)
 
     try {
@@ -161,7 +161,7 @@ describe('consumer benchmark', () => {
   it('[node-rdkafka] consumes all of the messages', async () => {
     await harness.up()
     await produceMessages()
-    const broker = `localhost:${harness.redpandaConnectionOptions.port}`
+    const broker = `localhost:${harness.connectionOptionsRedpanda.port}`
 
     let countConsumed = 0
     let remainingRetries = 10
@@ -202,7 +202,7 @@ describe('consumer benchmark', () => {
       },
       rdkafkaConf: {
         "group.id": 'test-consumer-group',
-        "metadata.broker.list": `localhost:${harness.redpandaConnectionOptions.port}`,
+        "metadata.broker.list": `localhost:${harness.connectionOptionsRedpanda.port}`,
         "client.id": "test-client",
         "socket.keepalive.enable": true,
         "queue.buffering.max.messages": 10000000

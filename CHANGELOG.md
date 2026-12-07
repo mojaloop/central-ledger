@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [20.6.0](https://github.com/mojaloop/central-ledger/compare/v20.5.4...v20.6.0) (2026-12-07)
+
+
+### Features
+
+* **testing:** add a tigerbeetle runner for the harness ([#1326](https://github.com/mojaloop/central-ledger/issues/1326)) ([bc31105](https://github.com/mojaloop/central-ledger/commit/bc31105c2ec363f4ebccf1fbe14e187cbe136a5c))
+* **testing:** add content-aware drainMessages() to harness ([#1318](https://github.com/mojaloop/central-ledger/issues/1318)) ([bd292ab](https://github.com/mojaloop/central-ledger/commit/bd292abd0f40b5c3a44b94e08cb7f1ea9a3361df))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([4eede67](https://github.com/mojaloop/central-ledger/commit/4eede67c0e4d696d1a3ca7932c1ce63f71c0f85b))
+
+
+### Refactors
+
+* **testing:** move `harness.ts` into testing/harness ([#1330](https://github.com/mojaloop/central-ledger/issues/1330)) ([70b06d6](https://github.com/mojaloop/central-ledger/commit/70b06d609611e1745ed00e5d46eca29081ce58e4))
+
 ### [20.5.4](https://github.com/mojaloop/central-ledger/compare/v20.5.3...v20.5.4) (2026-11-27)
 
 

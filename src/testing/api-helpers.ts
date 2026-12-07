@@ -1,5 +1,4 @@
 import { Enum, LedgerAccountTypeEnum } from '@mojaloop/central-services-shared'
-import Harness from './harness'
 
 import ParticipantService from '../domain/participant/index'
 import SettlementModelService from '../domain/settlement'
@@ -9,6 +8,7 @@ import assert from "node:assert"
 import Logger from "@mojaloop/central-services-logger"
 import { Snapshot } from './snapshot'
 import { sleepSeconds } from './util'
+import Harness from './harness/harness'
 
 const { ilpFactory, ILP_VERSIONS } = require('@mojaloop/sdk-standard-components').Ilp
 const ilpService = ilpFactory(ILP_VERSIONS.v1, { secret: 'password', logger: Logger })
