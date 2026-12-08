@@ -110,6 +110,24 @@ const validateFspiopSourceMatchesPayer = (payer, headers) => {
   return true
 }
 
+const validateFspiopProxyMatchesPayerProxy = (payerProxy, headers) => {
+  const proxy = headers?.[Enum.Http.Headers.FSPIOP.PROXY]
+  const matched = !!proxy && !!payerProxy && proxy.toLowerCase() === payerProxy.toLowerCase()
+  if (!matched) {
+    reasons.push('FSPIOP-Proxy header should match the payer proxy')
+    return false
+  }
+  return true
+}
+
+const validateNoFspiopProxyForPayerInScheme = (headers) => {
+  if (headers?.[Enum.Http.Headers.FSPIOP.PROXY]) {
+    reasons.push('FSPIOP-Proxy is not allowed for a payer in this scheme')
+    return false
+  }
+  return true
+}
+
 const validateAmount = (amount) => {
   const decimalAmount = new Decimal(amount.amount)
   if (decimalAmount.decimalPlaces() > allowedScale) {
@@ -239,19 +257,26 @@ const validatePrepare = async (payload, headers, isFx = false, determiningTransf
     }
   }
 
-  // Skip usual validation if preparing a proxy transfer or fxTransfer
-  if (!(proxyObligation?.isInitiatingFspProxy || proxyObligation?.isCounterPartyFspProxy)) {
-    validationPassed = (
-      validateFspiopSourceMatchesPayer(initiatingFsp, headers) &&
-      isAmountValid(payload, isFx) &&
-      await validateParticipantByName(initiatingFsp) &&
-      await validateParticipantByName(counterPartyFsp) &&
-      await validateConditionAndExpiration(payload) &&
-      validateDifferentDfsp(initiatingFsp, counterPartyFsp)
-    )
-  } else {
-    validationPassed = true
-  }
+  // A party in another scheme is not a participant of this hub: its proxy stands for it.
+  const isInitiatingFspExternal = !!proxyObligation?.isInitiatingFspProxy
+  const isCounterPartyFspExternal = !!proxyObligation?.isCounterPartyFspProxy
+  const initiatingParticipant = isInitiatingFspExternal ? proxyObligation.initiatingFspProxyOrParticipantId.proxyId : initiatingFsp
+  const counterPartyParticipant = isCounterPartyFspExternal ? proxyObligation.counterPartyFspProxyOrParticipantId.proxyId : counterPartyFsp
+
+  validationPassed = (
+    // A payer in this scheme sends its own prepare, without FSPIOP-Proxy. A payer in another scheme sends it
+    // through its proxy, which sets FSPIOP-Proxy to its own id (checked against the authenticated caller before
+    // it reaches here). A proxy may only send for the DFSPs it stands for, never for a payer in this scheme.
+    (isInitiatingFspExternal
+      ? validateFspiopProxyMatchesPayerProxy(initiatingParticipant, headers)
+      : validateNoFspiopProxyForPayerInScheme(headers)) &&
+    validateFspiopSourceMatchesPayer(initiatingFsp, headers) &&
+    isAmountValid(payload, isFx) &&
+    await validateParticipantByName(initiatingParticipant) &&
+    await validateParticipantByName(counterPartyParticipant) &&
+    await validateConditionAndExpiration(payload) &&
+    validateDifferentDfsp(initiatingFsp, counterPartyFsp)
+  )
 
   // validate participant accounts from determiningTransferCheckResult
   if (validationPassed && determiningTransferCheckResult) {
