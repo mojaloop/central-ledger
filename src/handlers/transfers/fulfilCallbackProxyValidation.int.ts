@@ -262,6 +262,7 @@ describe('handlers/transfers: fulfil callbacks for a payee or FXP in another sch
       assert.equal(await getFxTransferState(commitRequestId), 'RESERVED')
 
       const messages = await sendCallback(withHeaders(buildFxAbortMessage(commitRequestId), { source: PAYER, destination: PAYER }), 1)
+      await harness.drainMessages(1, commitRequestId)
 
       assertErrorToSenderOnly(messages, PAYER, FX_PROXY_ERROR)
       assert.equal(await getFxTransferState(commitRequestId), 'RESERVED', 'still reserved')
