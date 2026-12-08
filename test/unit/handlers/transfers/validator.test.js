@@ -391,6 +391,27 @@ Test('transfer validator', validatorTest => {
       test.end()
     })
 
+    validatePrepareTest.test('fail validation for a payer in this scheme when the prepare carries FSPIOP-Proxy', async (test) => {
+      allValid()
+      payload.payeeFsp = 'externalPayee'
+      const proxyHeaders = { 'fspiop-source': 'dfsp1', 'fspiop-proxy': 'proxyB' }
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, proxyHeaders, false, determiningTransferCheckResult, proxyObligationFor({ counterPartyProxy: 'proxyB' }))
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, ['FSPIOP-Proxy is not allowed for a payer in this scheme'])
+      test.end()
+    })
+
+    validatePrepareTest.test('fail validation for a payer and payee in this scheme when the prepare carries FSPIOP-Proxy', async (test) => {
+      allValid()
+      const proxyHeaders = { 'fspiop-source': 'dfsp1', 'fspiop-proxy': 'proxyA' }
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(payload, proxyHeaders, false, determiningTransferCheckResult, proxyObligationFor({}))
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, ['FSPIOP-Proxy is not allowed for a payer in this scheme'])
+      test.end()
+    })
+
     validatePrepareTest.test('fail validation for a payee in another scheme when the payer is inactive', async (test) => {
       allValid()
       Participant.getByName.withArgs('dfsp1').returns(Promise.resolve({ isActive: false }))
@@ -455,6 +476,17 @@ Test('transfer validator', validatorTest => {
       const { validationPassed, reasons } = await Validator.validatePrepare(fxPayload, { 'fspiop-source': 'fx_dfsp2' }, true, determiningTransferCheckResult, proxyObligationFor({ initiatingProxy: 'proxyA' }))
       test.equal(validationPassed, false)
       test.deepEqual(reasons, ['FSPIOP-Proxy header should match the payer proxy'])
+      test.end()
+    })
+
+    validatePrepareTest.test('fail fx validation for an initiating FSP in this scheme when the prepare carries FSPIOP-Proxy', async (test) => {
+      allValid()
+      fxPayload.counterPartyFsp = 'externalFxp'
+      const proxyHeaders = { 'fspiop-source': 'fx_dfsp1', 'fspiop-proxy': 'proxyB' }
+
+      const { validationPassed, reasons } = await Validator.validatePrepare(fxPayload, proxyHeaders, true, determiningTransferCheckResult, proxyObligationFor({ counterPartyProxy: 'proxyB' }))
+      test.equal(validationPassed, false)
+      test.deepEqual(reasons, ['FSPIOP-Proxy is not allowed for a payer in this scheme'])
       test.end()
     })
 

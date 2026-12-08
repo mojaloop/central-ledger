@@ -120,6 +120,14 @@ const validateFspiopProxyMatchesPayerProxy = (payerProxy, headers) => {
   return true
 }
 
+const validateNoFspiopProxyForPayerInScheme = (headers) => {
+  if (headers?.[Enum.Http.Headers.FSPIOP.PROXY]) {
+    reasons.push('FSPIOP-Proxy is not allowed for a payer in this scheme')
+    return false
+  }
+  return true
+}
+
 const validateAmount = (amount) => {
   const decimalAmount = new Decimal(amount.amount)
   if (decimalAmount.decimalPlaces() > allowedScale) {
@@ -244,9 +252,12 @@ const validatePrepare = async (payload, headers, isFx = false, determiningTransf
   const counterPartyParticipant = isCounterPartyFspExternal ? proxyObligation.counterPartyFspProxyOrParticipantId.proxyId : counterPartyFsp
 
   validationPassed = (
-    // A payer in this scheme sends its own prepare. A payer in another scheme sends it through its proxy,
-    // which sets FSPIOP-Proxy to its own id (checked against the authenticated caller before it reaches here).
-    (!isInitiatingFspExternal || validateFspiopProxyMatchesPayerProxy(initiatingParticipant, headers)) &&
+    // A payer in this scheme sends its own prepare, without FSPIOP-Proxy. A payer in another scheme sends it
+    // through its proxy, which sets FSPIOP-Proxy to its own id (checked against the authenticated caller before
+    // it reaches here). A proxy may only send for the DFSPs it stands for, never for a payer in this scheme.
+    (isInitiatingFspExternal
+      ? validateFspiopProxyMatchesPayerProxy(initiatingParticipant, headers)
+      : validateNoFspiopProxyForPayerInScheme(headers)) &&
     validateFspiopSourceMatchesPayer(initiatingFsp, headers) &&
     isAmountValid(payload, isFx) &&
     await validateParticipantByName(initiatingParticipant) &&

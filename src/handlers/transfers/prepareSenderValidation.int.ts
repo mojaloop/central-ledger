@@ -65,6 +65,7 @@ const EXTERNAL_FXP = 'external_sv_fxp'
 const EXTERNAL_PAYER_INACTIVE_PROXY = 'external_sv_payer_inactive_proxy'
 
 const PROXY_ERROR = 'Generic validation error - FSPIOP-Proxy header should match the payer proxy'
+const PROXY_NOT_ALLOWED_ERROR = 'Generic validation error - FSPIOP-Proxy is not allowed for a payer in this scheme'
 const SOURCE_ERROR = 'Generic validation error - FSPIOP-Source header should match Payer'
 const inactiveError = (name: string) => `Generic validation error - Participant ${name} is inactive`
 
@@ -263,6 +264,18 @@ describe('handlers/transfers: prepare validation when a party is in another sche
       assertPositionDiff('payer', payerStart, await ApiHelpers.getPositionAccount(DFSP_B, 'BWP'), {})
     })
 
+    it('a proxy cannot send the prepare for the payer, even with the payer as FSPIOP-Source, and the payer is not reserved.', async () => {
+      const transferId = '8300014'
+      const payerStart = await ApiHelpers.getPositionAccount(DFSP_B, 'BWP')
+      const message = withSender(buildPayment(transferId, DFSP_B, EXTERNAL_PAYEE).build().buildMessagePrepare(), { source: DFSP_B, proxy: PROXY })
+
+      const messages = await sendPrepare(message, 1)
+
+      assertErrorToSenderOnly(messages, DFSP_B, PROXY_NOT_ALLOWED_ERROR)
+      assert.equal(await getTransferState(transferId), 'INVALID')
+      assertPositionDiff('payer', payerStart, await ApiHelpers.getPositionAccount(DFSP_B, 'BWP'), {})
+    })
+
     it('the payer sends its own prepare, and is reserved.', async () => {
       const transferId = '8300012'
       const payerStart = await ApiHelpers.getPositionAccount(DFSP_B, 'BWP')
@@ -315,6 +328,18 @@ describe('handlers/transfers: prepare validation when a party is in another sche
       const messages = await sendPrepare(message, 1)
 
       assertErrorToSenderOnly(messages, DFSP_A, SOURCE_ERROR)
+      assert.equal(await getFxTransferState(commitRequestId), 'INVALID')
+      assertPositionDiff('payer', initiatingStart, await ApiHelpers.getPositionAccount(DFSP_B, 'BWP'), {})
+    })
+
+    it('a proxy cannot send the fx prepare for an initiating FSP in this scheme, and it is not reserved.', async () => {
+      const commitRequestId = '8300024'
+      const initiatingStart = await ApiHelpers.getPositionAccount(DFSP_B, 'BWP')
+      const message = withSender(buildForex(commitRequestId, DFSP_B, EXTERNAL_FXP).build().buildMessagePrepare(), { source: DFSP_B, proxy: PROXY })
+
+      const messages = await sendPrepare(message, 1)
+
+      assertErrorToSenderOnly(messages, DFSP_B, PROXY_NOT_ALLOWED_ERROR)
       assert.equal(await getFxTransferState(commitRequestId), 'INVALID')
       assertPositionDiff('payer', initiatingStart, await ApiHelpers.getPositionAccount(DFSP_B, 'BWP'), {})
     })
