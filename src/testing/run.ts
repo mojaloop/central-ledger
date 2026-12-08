@@ -2,13 +2,12 @@ import assert from 'node:assert'
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 import process from 'node:process'
-import test, { run } from "node:test"
-import { tap, spec } from 'node:test/reporters'
-import Harness from './harness'
+import { run } from "node:test"
+import { spec } from 'node:test/reporters'
 import { mergeTapStreams } from './tap-stream'
 import { ResultTest, RunTask, RunTaskCoverage, RunTaskIntegration, RunTaskUnit, TagTask } from './types'
 import { convertToXunit, findFiles } from './util'
-import { finished, pipeline } from 'node:stream/promises'
+import { finished } from 'node:stream/promises'
 
 /**
  * @file run.ts

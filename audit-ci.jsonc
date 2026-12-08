@@ -4,5 +4,10 @@
   // Only use one of ["low": true, "moderate": true, "high": true, "critical": true]
   "moderate": true,
   "allowlist": [ // NOTE: Please add as much information as possible to any items added to the allowList
+    // All versions of Glob < 14.0.6 are affected, but we have versions `glob@7.2.3` and 
+    // `glob@6.0.4` for test related code, which, when overriden break the tests. We should
+    // finish refactoring the unit tests to use native node, which will remove the need for tape
+    // and tapes.
+    "GHSA-c6wh-w8c3-cv3g"
   ]
 }
