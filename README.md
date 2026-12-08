@@ -488,7 +488,14 @@ then publishes the image those gates ran against.
   `CLEDG_MIGRATIONS__DISABLED=true` and `CLEDG_HANDLERS__DISABLED=true` are set.
 - Set [`ERROR_HANDLING_AJV_JOI_PARITY=true`](#error_handling_ajv_joi_parity) for the API process.
 - The image holds no settlement rule scripts. Mount them at `HANDLERS.SETTINGS.RULES.SCRIPTS_FOLDER`,
-  which is `./scripts/transferSettlementTemp` under `/opt/app` by default.
+  which is `./scripts/transferSettlementTemp` by default. The value is always taken relative to the
+  working directory, `/opt/app`, even when it starts with a slash: `/rules` means `/opt/app/rules`. A
+  folder that cannot be read is only logged as an error, and the rules handler then runs no scripts.
+- Every process listens on `PORT`, 3001 by default: the API process for its routes, a handler process
+  for its health and metrics endpoints. Processes that share a network namespace need a port each
+  (`CLEDG_PORT`); otherwise the second to start fails on the port before it registers its handlers.
+  `CLEDG_HANDLERS__API__DISABLED=true` starts a handler process without that server, and so without a
+  health endpoint.
 
 **Run the gross settlement handler and the rules handler as two processes, each with its own consumer
 group.** Both read `topic-notification-event` with the one setting `KAFKA.CONSUMER.NOTIFICATION.EVENT`.
@@ -499,6 +506,10 @@ with both `--grossSettlement` and `--rules`, and for two processes that read the
 
 - Start the two handlers with their own commands from the table above, and set
   `CLEDG_HANDLERS__DISABLED=true` for the API process, so that it does not register them as well.
+  That setting stops every handler in the API process, the ledger's own included. A deployment that
+  relied on the API process for those has to start them in handler processes first, for example
+  `npm run start:handlers -- h --prepare --position --fulfil --get --timeout --admin`;
+  `npm run start:handlers -- h --help` lists every flag.
 - Give each of the two a complete config file of its own, with a different `group.id` under
   `KAFKA.CONSUMER.NOTIFICATION.EVENT.config.rdkafkaConf`. Set `PATH_TO_CONFIG_FILE` to the file's
   absolute path, or mount the file over `/opt/app/config/default.json`. The key contains a dot, which
