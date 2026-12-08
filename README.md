@@ -490,16 +490,39 @@ then publishes the image those gates ran against.
 - The image holds no settlement rule scripts. Mount them at `HANDLERS.SETTINGS.RULES.SCRIPTS_FOLDER`,
   which is `./scripts/transferSettlementTemp` under `/opt/app` by default.
 
-Known issue: the Settlement API routes other than `/v2/health` answer 500, because
-`src/shared/setup.js` does not register the `enums` server method they call (see
-[#1317](https://github.com/mojaloop/central-ledger/pull/1317)). The settlement handlers are not
-affected. Remove this note with the fix.
+**Run the gross settlement handler and the rules handler as two processes, each with its own consumer
+group.** Both read `topic-notification-event` with the one setting `KAFKA.CONSUMER.NOTIFICATION.EVENT`.
+On the same configuration they join the same consumer group, `TESTONLY` by default. Kafka then gives
+each partition of the topic to one of them, and every event reaches only one of the two handlers.
+That is the case for the API process when it registers every handler, for one handler process started
+with both `--grossSettlement` and `--rules`, and for two processes that read the same config file. So:
+
+- Start the two handlers with their own commands from the table above, and set
+  `CLEDG_HANDLERS__DISABLED=true` for the API process, so that it does not register them as well.
+- Give each of the two a complete config file of its own, with a different `group.id` under
+  `KAFKA.CONSUMER.NOTIFICATION.EVENT.config.rdkafkaConf`. Set `PATH_TO_CONFIG_FILE` to the file's
+  absolute path, or mount the file over `/opt/app/config/default.json`. The key contains a dot, which
+  a shell cannot export in a variable name, so a `CLEDG_` variable is not a practical way to set it.
+
+Giving each handler a setting of its own is tracked in
+[mojaloop/project#4635](https://github.com/mojaloop/project/issues/4635).
+
+**Known issue: the Settlement API cannot move to this image yet.** Every Settlement API route except
+`/v2/health` answers 500 in every release from v20.0.0 on, because the API server does not register the
+`enums` server method those routes call
+([mojaloop/project#4634](https://github.com/mojaloop/project/issues/4634)). It can move once a release
+carries the fix. The three settlement handlers do not use the API server and can move now. Remove this
+note with the fix.
 
 ### Coming from mojaloop/central-settlement v17
 
 A deployment that runs `mojaloop/central-settlement` switches to `mojaloop/central-ledger`, at the
 version it runs the ledger with. `mojaloop/central-settlement` stops at v17.5.4, and its `latest` tag
 stays there.
+
+The Settlement API is the exception for now: it cannot switch until the
+[known issue](#running-the-settlement-service-from-the-image) above is fixed. The settlement handlers
+can.
 
 | | `mojaloop/central-settlement` up to v17.5.4 | `mojaloop/central-ledger` from v20 |
 |---|---|---|
@@ -516,10 +539,12 @@ Keep the Kafka consumer groups the settlement handlers already use. The gross se
 handlers read `topic-notification-event` with the settings under `KAFKA.CONSUMER.NOTIFICATION.EVENT`,
 and the default `group.id` in its `config.rdkafkaConf` differs between the two images. The Helm chart
 for central-settlement sets a group of its own for each handler, `cs-group-<name>-notification-event`.
-Before starting a handler from this image, set `group.id` to the group that handler consumed with. A
-handler that starts under a group with no committed offsets reads the topic from the oldest retained
-event, because `auto.offset.reset` is `earliest`, and processes those events again. The deferred
-settlement handler's group, `cs-group-deferredsettlement-close`, is the same in both images.
+Before starting a handler from this image, set `group.id` to the group that handler consumed with, in
+that handler's own config file: the two handlers need different groups, as described
+[above](#running-the-settlement-service-from-the-image). A handler that starts under a group with no
+committed offsets reads the topic from the oldest retained event, because `auto.offset.reset` is
+`earliest`, and processes those events again. The deferred settlement handler's group,
+`cs-group-deferredsettlement-close`, is the same in both images.
 
 ### Publishing a snapshot
 
@@ -536,7 +561,8 @@ The tag pipeline runs every gate and then publishes what the table above lists f
 ### Verifying an image
 
 The image is signed with [cosign](https://github.com/sigstore/cosign), keyless, by the CircleCI
-pipeline of this repository. Verify it by digest against that pipeline's identity:
+pipeline of this repository. Images are signed from v20.3.0 on; v20.0.0 to v20.2.0 carry no signature.
+Verify an image by digest against that pipeline's identity:
 
 ```bash
 cosign verify \
