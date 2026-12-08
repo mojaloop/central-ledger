@@ -179,7 +179,7 @@ describe('handlers/fx-abort', () => {
 
     const payment = ApiHelpers.buildPayment()
       .deps(harness, TransferHandler)
-      .parties('fxp_a', 'dfsp_b')
+      .parties('dfsp_a', 'dfsp_b')
       .transferId('6000001')
       .amount('10.00', 'USD')
       .fx('5000001')
