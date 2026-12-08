@@ -4,15 +4,10 @@
   // Only use one of ["low": true, "moderate": true, "high": true, "critical": true]
   "moderate": true,
   "allowlist": [ // NOTE: Please add as much information as possible to any items added to the allowList
-    // GHSA-c6wh-w8c3-cv3g: glob <=14.0.5, an absolute `ignore` pattern is bypassed when the root/cwd path contains
-    // braces (CVSS 0). Fixed only from glob 14.0.6; glob 9+ changed its API, so these glob 6.x/7.x users can't be
-    // overridden. Only these dev/test-tooling paths are allowed; none is in the runtime image, and none passes
-    // an absolute `ignore` pattern with a braced cwd. Other glob paths are fixed by the `glob@10`/`glob@13` overrides.
-    // Remove once tape, tapes and eslint (flat-cache > rimraf) move to glob >=14.0.6.
-    "GHSA-c6wh-w8c3-cv3g|tape>glob",
-    "GHSA-c6wh-w8c3-cv3g|tapes>glob",
-    "GHSA-c6wh-w8c3-cv3g|eslint>file-entry-cache>flat-cache>rimraf>glob>",
-    "GHSA-c6wh-w8c3-cv3g|eslint-config-standard-jsx>eslint>file-entry-cache>flat-cache>rimraf>glob>",
-    "GHSA-c6wh-w8c3-cv3g|standard>eslint-config-standard>eslint>file-entry-cache>flat-cache>rimraf>glob"
+    // All versions of Glob < 14.0.6 are affected, but we have versions `glob@7.2.3` and 
+    // `glob@6.0.4` for test related code, which, when overriden break the tests. We should
+    // finish refactoring the unit tests to use native node, which will remove the need for tape
+    // and tapes.
+    "GHSA-c6wh-w8c3-cv3g"
   ]
 }

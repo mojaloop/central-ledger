@@ -29,7 +29,7 @@
 import { after, before, describe, it } from "node:test"
 import assert from "node:assert"
 
-import Harness, { MojaloopKafkaMessage } from '../../testing/harness'
+import Harness, { MojaloopKafkaMessage } from '../../testing/harness/harness'
 import * as ApiHelpers from '../../testing/api-helpers'
 import { assertPositionDiff } from "../../testing/util"
 import { overrideForTesting } from '../../lib/config'
@@ -176,7 +176,7 @@ const assertFxPositionsMoved = async (start: Awaited<ReturnType<typeof getFxPosi
 
 /**
  * A payer-side conversion (FX_PAYER converts 100 BWP into 10 USD with FX_FXP), fulfilled by the FXP,
- * then its determining transfer of 10 USD from FX_FXP to FX_PAYEE, prepared. Reserves FX_PAYER's
+ * then its determining transfer of 10 USD from FX_PAYER to FX_PAYEE, prepared. Reserves FX_PAYER's
  * 100 BWP (conversion) and FX_FXP's 10 USD (transfer).
  */
 const buildPayerSideFxPayment = (transferId: string, commitRequestId: string) => ({
@@ -190,7 +190,7 @@ const buildPayerSideFxPayment = (transferId: string, commitRequestId: string) =>
     .build(),
   payment: ApiHelpers.buildPayment()
     .deps(harness, handlerAll)
-    .parties(FX_FXP, FX_PAYEE)
+    .parties(FX_PAYER, FX_PAYEE)
     .transferId(transferId)
     .amount('10.00', 'USD')
     .fx(transferId)

@@ -39,7 +39,7 @@
 import { after, before, describe, it } from 'node:test'
 import assert from 'node:assert'
 
-import Harness, { MojaloopKafkaMessage } from '../../testing/harness'
+import Harness, { MojaloopKafkaMessage } from '../../testing/harness/harness'
 import * as ApiHelpers from '../../testing/api-helpers'
 import { assertPositionDiff, sleepSeconds } from '../../testing/util'
 
@@ -305,7 +305,7 @@ describe('handlers/transfers: fulfil callbacks for a payee or FXP in another sch
       await buildForex(commitRequestId, transferId, FXP).prepareAndFulfil()
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
-        .parties(FXP, EXTERNAL_PAYEE)
+        .parties(PAYER, EXTERNAL_PAYEE)
         .payeeProxy(PROXY)
         .transferId(transferId)
         .fx(commitRequestId)
@@ -314,7 +314,7 @@ describe('handlers/transfers: fulfil callbacks for a payee or FXP in another sch
 
       assert.equal(await getTransferState(transferId), 'RESERVED')
 
-      const messages = await sendCallback(withHeaders(payment.buildMessageAbort(), { source: PAYER, destination: FXP }), 1)
+      const messages = await sendCallback(withHeaders(payment.buildMessageAbort(), { source: PAYER, destination: PAYER }), 1)
       await harness.drainMessages(1, transferId)
 
       assertErrorToSenderOnly(messages, PAYER, PROXY_ERROR)

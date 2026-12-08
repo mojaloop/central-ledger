@@ -25,7 +25,7 @@
  ******/
 
 import { after, before, describe, it } from "node:test"
-import Harness from '../../testing/harness'
+import Harness from '../../testing/harness/harness'
 import { Snapshot } from "../../testing/snapshot"
 import * as ApiHelpers from '../../testing/api-helpers'
 import assert from "node:assert"
@@ -234,7 +234,7 @@ describe('handlers/fx-timeout', () => {
 
     const payment = ApiHelpers.buildPayment()
       .deps(harness, TransferHandler)
-      .parties('fxp_a', 'dfsp_b')
+      .parties('dfsp_a', 'dfsp_b')
       .transferId('9000002')
       .amount('10.00', 'USD')
       .expiry(1)
@@ -258,7 +258,7 @@ describe('handlers/fx-timeout', () => {
         "createdDate": :ignore
         "transferStateId": "RESERVED_TIMEOUT",
         "payerParticipantCurrencyId": null,
-        "payerFsp": "fxp_a",
+        "payerFsp": "dfsp_a",
         "payeeFsp": "dfsp_b",
         "payeeParticipantCurrencyId": :ignore
         "bulkTransferId": null,

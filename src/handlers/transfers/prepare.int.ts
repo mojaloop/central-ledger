@@ -25,7 +25,7 @@
  ******/
 
 import { after, before, describe, it } from "node:test"
-import Harness from '../../testing/harness'
+import Harness from '../../testing/harness/harness'
 import { Snapshot } from "../../testing/snapshot"
 import * as ApiHelpers from '../../testing/api-helpers'
 import assert from "node:assert"
@@ -951,11 +951,11 @@ describe('handlers/prepare', () => {
         posted: 100
       })
 
-      // Send the transfer through.
+      // Send the transfer through. The payer that requested the conversion sends it; the FXP that
+      // owes the payee and the payee are both behind Proxy AR.
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
-        .parties(externalFxp, externalPayee)
-        .payerProxy('dfsp_a_proxy')
+        .parties('dfsp_a', externalPayee)
         .transferId('3000018')
         .amount('10.00', 'USD')
         .fx('2000018')
