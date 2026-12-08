@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [20.6.1](https://github.com/mojaloop/central-ledger/compare/v20.6.0...v20.6.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **fx:** validate the payer of a determining transfer ([#1327](https://github.com/mojaloop/central-ledger/issues/1327)) ([430a2b4](https://github.com/mojaloop/central-ledger/commit/430a2b474ab4ced534ffbd445d497dc89cb27f24))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([0cc8881](https://github.com/mojaloop/central-ledger/commit/0cc8881a4e127094f09b0ca65ce9353dc38bcfda))
+
 ## [20.6.0](https://github.com/mojaloop/central-ledger/compare/v20.5.4...v20.6.0) (2026-12-07)
 
 
