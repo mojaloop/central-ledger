@@ -1969,8 +1969,39 @@ Test('Transfer handler', transferHandlerTest => {
 
       test.equal(result, true)
       test.ok(Kafka.proceed.notCalled, 'no position message is sent')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the error is not recorded, so the transfer stays RESERVED')
       test.end()
     })
+
+    // If the cyrilResult can't be read, nothing is recorded: the transfer stays RESERVED and the timeout releases it,
+    // rather than being left RECEIVED_ERROR with no position message to release it.
+    for (const action of ['bulk-abort', 'abort']) {
+      fulfilTest.test(`record nothing for ${action} when the cyrilResult can't be read`, async (test) => {
+        const localfulfilMessages = MainUtil.clone(fulfilMessages)
+        await Consumer.createHandler(topicName, config, command)
+        Kafka.transformGeneralTopicName.returns(topicName)
+        TransferService.getById.returns(Promise.resolve({
+          condition: 'condition',
+          payeeFsp: 'dfsp2',
+          payerFsp: 'dfsp1',
+          transferState: TransferState.RESERVED
+        }))
+        localfulfilMessages[1].value.content.headers['fspiop-source'] = 'dfsp2'
+        localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+        localfulfilMessages[1].value.content.payload = errInfo
+        localfulfilMessages[1].value.metadata.event.action = action
+        Kafka.proceed.returns(true)
+        Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+        Cyril.processAbortMessage.rejects(new Error('database unavailable'))
+
+        await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
+        test.ok(Cyril.processAbortMessage.calledOnce, 'the cyrilResult is read')
+        test.ok(TransferService.handlePayeeResponse.notCalled, 'the error is not recorded')
+        test.ok(Kafka.proceed.notCalled, 'no position message is sent')
+        test.end()
+      })
+    }
 
     // A bulk's individual transfer is acted on only if its own payee sent the bulk callback. Otherwise the
     // transfer is left as it is and only the offset is committed.

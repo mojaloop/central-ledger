@@ -588,18 +588,19 @@ const processFulfilMessage = async (message, functionality, span) => {
         Logger.isErrorEnabled && Logger.error(`${Util.breadcrumb(location)}::${err.message}`)
         fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, 'API specification undefined errorCode')
       }
-      await TransferService.handlePayeeResponse(transferId, payload, action, fspiopError.toApiErrorObject(Config.ERROR_HANDLING))
-      const eventDetail = { functionality: TransferEventType.POSITION, action }
       // The batch position handler releases the payer's reservation from the cyrilResult, as for a regular abort.
       // Its first position change is the payer's position account, which keys the message.
+      // Read it before recording the error: if it fails, the transfer stays RESERVED and the timeout releases it.
       const cyrilResult = await FxService.Cyril.processAbortMessage(transferId)
-      params.message.value.content.context = {
-        ...params.message.value.content.context,
-        cyrilResult
-      }
       if (cyrilResult.positionChanges.length === 0) {
         const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
         rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
+      }
+      await TransferService.handlePayeeResponse(transferId, payload, action, fspiopError.toApiErrorObject(Config.ERROR_HANDLING))
+      const eventDetail = { functionality: TransferEventType.POSITION, action }
+      params.message.value.content.context = {
+        ...params.message.value.content.context,
+        cyrilResult
       }
       const participantCurrencyId = cyrilResult.positionChanges[0].participantCurrencyId
       await Kafka.proceed(Config.KAFKA_CONFIG, params, {
@@ -627,32 +628,32 @@ const processFulfilMessage = async (message, functionality, span) => {
         fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, 'API specification undefined errorCode')
         isUndefinedErrorCode = true
       }
+      // Read the cyrilResult before recording the error: if it fails, the transfer stays RESERVED and the timeout
+      // releases it.
+      const cyrilResult = await FxService.Cyril.processAbortMessage(transferId)
+      if (cyrilResult.positionChanges.length === 0) {
+        const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
+        rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
+      }
       await TransferService.handlePayeeResponse(transferId, payload, action, fspiopError.toApiErrorObject(Config.ERROR_HANDLING))
       const eventDetail = { functionality: TransferEventType.POSITION, action }
-      const cyrilResult = await FxService.Cyril.processAbortMessage(transferId)
-
       params.message.value.content.context = {
         ...params.message.value.content.context,
         cyrilResult
       }
-      if (cyrilResult.positionChanges.length > 0) {
-        const participantCurrencyId = cyrilResult.positionChanges[0].participantCurrencyId
-        await Kafka.proceed(
-          Config.KAFKA_CONFIG,
-          params,
-          {
-            consumerCommit,
-            fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING),
-            eventDetail,
-            messageKey: participantCurrencyId.toString(),
-            topicNameOverride: getPositionTopic(),
-            hubName: Config.HUB_NAME
-          }
-        )
-      } else {
-        const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
-        rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
-      }
+      const participantCurrencyId = cyrilResult.positionChanges[0].participantCurrencyId
+      await Kafka.proceed(
+        Config.KAFKA_CONFIG,
+        params,
+        {
+          consumerCommit,
+          fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING),
+          eventDetail,
+          messageKey: participantCurrencyId.toString(),
+          topicNameOverride: getPositionTopic(),
+          hubName: Config.HUB_NAME
+        }
+      )
       if (isUndefinedErrorCode) {
         rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
       }
