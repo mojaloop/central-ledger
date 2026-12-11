@@ -109,7 +109,8 @@ const positions = batchConfig => async (error, messages) => {
 
     // Assign message to account-bin by accountID and child action-bin by action
     // (References to the messages to be stored in bins, no duplication of messages)
-    const action = message.value.metadata.event.action
+    // A bulk action goes into the bin of its regular action; the message keeps its bulk action.
+    const action = BinProcessor.binActionFor(message.value.metadata.event.action)
     const accountBin = bins[accountID] || (bins[accountID] = {})
     const actionBin = accountBin[action] || (accountBin[action] = [])
 
@@ -163,7 +164,15 @@ const positions = batchConfig => async (error, messages) => {
           action = item.message.metadata.event.action
         }
         const eventStatus = item?.message.metadata.event.state.status === Enum.Events.EventStatus.SUCCESS.status ? Enum.Events.EventStatus.SUCCESS : Enum.Events.EventStatus.FAILURE
-        const produce = () => Kafka.produceGeneralMessage(Config.KAFKA_CONFIG, Producer, Enum.Events.Event.Type.NOTIFICATION, action, item.message, eventStatus, null, item.binItem.span)
+        // The result for a bulk transfer's individual transfer goes to the bulk processing handler, which sends the
+        // bulk callback once every individual transfer has a result. It keeps the incoming message's id: the bulk
+        // processing handler stores the bulk result under it, and the bulk notification finds the result by it.
+        let functionality = Enum.Events.Event.Type.NOTIFICATION
+        if (BinProcessor.isBulkAction(action)) {
+          functionality = Enum.Events.Event.Type.BULK_PROCESSING
+          item.message.id = item.binItem.message.value.id
+        }
+        const produce = () => Kafka.produceGeneralMessage(Config.KAFKA_CONFIG, Producer, functionality, action, item.message, eventStatus, null, item.binItem.span)
         return (Array.isArray(messages) && messages.length > 1)
           ? otel.startConsumerTracingSpan(item.binItem.message, batchConfig).executeInsideSpanContext(produce)
           : produce()
@@ -207,8 +216,9 @@ const positions = batchConfig => async (error, messages) => {
     histTimerEnd({ success: false })
   } finally {
     // Finish span for each message
-    await BinProcessor.iterateThroughBins(bins, async (_accountID, action, item) => {
-      item.histTimerMsgEnd({ ...item.result, action })
+    await BinProcessor.iterateThroughBins(bins, async (_accountID, _binAction, item) => {
+      // Label with the message's own action, so bulk messages are counted apart from regular ones
+      item.histTimerMsgEnd({ ...item.result, action: item.message.value.metadata.event.action })
       const span = item.span
       if (!span.isFinished) {
         await span.finish()

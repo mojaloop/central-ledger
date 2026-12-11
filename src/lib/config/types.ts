@@ -326,6 +326,8 @@ export interface KafkaConfig {
       FX_TIMEOUT_RESERVED: string | null,
       ABORT: string | null,
       FX_ABORT: string | null,
+      BULK_ABORT: string | null,
+      BULK_TIMEOUT_RESERVED: string | null,
     }
   },
   TOPIC_TEMPLATES: {

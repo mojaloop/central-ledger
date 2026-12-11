@@ -233,6 +233,8 @@ Test('Position handler', positionBatchHandlerTest => {
       followupMessages: []
     })
     BinProcessor.iterateThroughBins.restore()
+    BinProcessor.binActionFor.restore()
+    BinProcessor.isBulkAction.restore()
 
     Kafka.transformAccountToTopicName.returns(topicName)
     Kafka.produceGeneralMessage.resolves()
@@ -356,6 +358,58 @@ Test('Position handler', positionBatchHandlerTest => {
         test.fail('Error should not be thrown')
         test.end()
       }
+    })
+
+    positionsTest.test('process bulk messages in the bins of their regular actions, and send their results to the bulk processing handler', async test => {
+      // Arrange
+      const Action = Enum.Events.Event.Action
+      const messageWith = (key, action, id) => ({
+        key,
+        topic: topicName,
+        value: { id, metadata: { event: { action } }, content: { payload: {} } }
+      })
+      const bulkMessages = [
+        messageWith('1001', Action.BULK_PREPARE, 'bulk-prepare-message-id'),
+        messageWith('1001', Action.PREPARE, 'prepare-message-id'),
+        messageWith('1002', Action.BULK_COMMIT, 'bulk-fulfil-message-id'),
+        messageWith('1001', Action.BULK_ABORT, 'bulk-abort-message-id'),
+        messageWith('1001', Action.BULK_TIMEOUT_RESERVED, 'timed-out-transfer-id')
+      ]
+      // The domain functions create each result with the transfer id as its id
+      BinProcessor.processBins.resolves({
+        notifyMessages: bulkMessages.map((message) => ({
+          binItem: { message, span: SpanStub },
+          message: { id: 'transfer-id', metadata: { event: { state: { status: 'success' } } } }
+        })),
+        followupMessages: []
+      })
+      Kafka.getKafkaConfig.returns(config)
+      Kafka.proceed.returns(true)
+
+      // Act
+      await allTransferHandlers.positions(null, bulkMessages)
+
+      // Assert
+      const bins = BinProcessor.processBins.getCall(0).args[0]
+      test.deepEqual(Object.keys(bins[1001]).sort(), [Action.ABORT, Action.PREPARE, Action.TIMEOUT_RESERVED].sort(), 'account 1001: bulk messages are in the bins of their regular actions')
+      test.deepEqual(bins[1001][Action.PREPARE].map(item => item.message.value.id), ['bulk-prepare-message-id', 'prepare-message-id'], 'bulk and regular prepares share one bin, in consumption order')
+      test.equal(bins[1001][Action.ABORT][0].message.value.metadata.event.action, Action.BULK_ABORT, 'the message keeps its bulk action')
+      test.deepEqual(Object.keys(bins[1002]), [Action.COMMIT], 'account 1002: the bulk commit is in the commit bin')
+
+      test.equal(Kafka.produceGeneralMessage.callCount, 5, 'one result per message')
+      for (const call of Kafka.produceGeneralMessage.getCalls()) {
+        const [, , functionality, action, resultMessage] = call.args
+        if (action === Action.PREPARE) {
+          test.equal(functionality, Enum.Events.Event.Type.NOTIFICATION, 'a regular result goes to the notification topic')
+          test.equal(resultMessage.id, 'transfer-id', 'a regular result keeps its own id')
+        } else {
+          const incoming = bulkMessages.find(message => message.value.metadata.event.action === action)
+          test.equal(functionality, Enum.Events.Event.Type.BULK_PROCESSING, `${action}: the result goes to the bulk processing handler`)
+          test.equal(resultMessage.id, incoming.value.id, `${action}: the result keeps the incoming message's id`)
+        }
+      }
+      test.ok(trxStub.commit.calledOnce, 'trx.commit should be called once')
+      test.end()
     })
 
     positionsTest.test('handle no messages', async test => {

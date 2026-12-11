@@ -202,7 +202,7 @@ export default class Harness {
    * The bug is related to cyrilResult not being set for a non-fx transfer, which causes the 
    * position rest message to not be fired.
    */
-  public async up(positionHandlerType: 'NON_BATCH' | 'BATCH' = 'NON_BATCH') {
+  public async up(positionHandlerType: 'NON_BATCH' | 'BATCH' = 'BATCH') {
     const start = performance.now()
     await this.checkEnvironment()
 

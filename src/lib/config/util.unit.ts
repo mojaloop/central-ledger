@@ -484,6 +484,27 @@ describe('lib/config/util', () => {
         }
       }
     })
+
+    for (const key of ['BULK_ABORT', 'BULK_TIMEOUT_RESERVED']) {
+      it(`accepts POSITION.${key} as a topic or null, like the other position keys`, () => {
+        for (const value of ['topic-transfer-position-batch', null]) {
+          const config: any = makeBaseConfig()
+          config.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION[key] = value
+          assert.doesNotThrow(() => assertKafkaConfig(config), `${key}: ${value}`)
+        }
+      })
+
+      it(`rejects POSITION.${key} when it is missing, or neither a string nor null`, () => {
+        const missing: any = makeBaseConfig()
+        delete missing.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION[key]
+        assert.throws(() => assertKafkaConfig(missing), `${key} missing`)
+        for (const value of [1323, true, {}]) {
+          const config: any = makeBaseConfig()
+          config.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION[key] = value
+          assert.throws(() => assertKafkaConfig(config), `${key}: ${JSON.stringify(value)}`)
+        }
+      })
+    }
   })
 
   describe('kafkaWithBrokerDefaults', () => {
@@ -719,7 +740,9 @@ const makeBaseConfig = (): KafkaConfig => {
         TIMEOUT_RESERVED: null,
         FX_TIMEOUT_RESERVED: 'topic-transfer-position-batch',
         ABORT: null,
-        FX_ABORT: 'topic-transfer-position-batch'
+        FX_ABORT: 'topic-transfer-position-batch',
+        BULK_ABORT: null,
+        BULK_TIMEOUT_RESERVED: null
       }
     },
     TOPIC_TEMPLATES: {

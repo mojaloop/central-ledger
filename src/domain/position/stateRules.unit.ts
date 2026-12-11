@@ -156,7 +156,12 @@ const EXPECTED_OUTCOMES_BY_ACTION: Array<[string, Record<string, Outcome>]> = [
   [Action.ABORT_VALIDATION, EXPECTED_ABORT_OUTCOMES],
   [Action.FX_RESERVE, EXPECTED_FX_RESERVE_OUTCOMES],
   [Action.TIMEOUT_RESERVED, EXPECTED_TIMEOUT_RESERVED_OUTCOMES],
-  [Action.FX_TIMEOUT_RESERVED, EXPECTED_FX_TIMEOUT_RESERVED_OUTCOMES]
+  [Action.FX_TIMEOUT_RESERVED, EXPECTED_FX_TIMEOUT_RESERVED_OUTCOMES],
+  // A bulk transfer's individual transfers follow the matching regular action
+  [Action.BULK_PREPARE, EXPECTED_PREPARE_OUTCOMES],
+  [Action.BULK_COMMIT, EXPECTED_COMMIT_OUTCOMES],
+  [Action.BULK_ABORT, EXPECTED_ABORT_OUTCOMES],
+  [Action.BULK_TIMEOUT_RESERVED, EXPECTED_TIMEOUT_RESERVED_OUTCOMES]
 ]
 
 // Expected outcome for a commit step on an fxTransfer, which expects RECEIVED_FULFIL_DEPENDENT
@@ -227,7 +232,7 @@ describe('domain/position/stateRules', () => {
   }
 
   it('classifies any state for an action without rules as unexpected', () => {
-    assert.strictEqual(classify(Action.BULK_PREPARE, 'RECEIVED_PREPARE'), 'unexpected')
+    assert.strictEqual(classify(Action.BULK_PROCESSING, 'RECEIVED_PREPARE'), 'unexpected')
   })
 
   for (const [step, expectedOutcomes] of EXPECTED_OUTCOMES_BY_STEP) {

@@ -50,6 +50,7 @@ const Validator = require('../../../../src/handlers/transfers/validator')
 const TransferService = require('../../../../src/domain/transfer')
 const Participant = require('../../../../src/domain/participant')
 const Cyril = require('../../../../src/domain/fx/cyril')
+const Config = require('../../../../src/lib/config')
 const TransferObjectTransform = require('../../../../src/domain/transfer/transform')
 const ilp = require('../../../../src/models/transfer/ilpPacket')
 const ProxyCache = require('#src/lib/proxyCache')
@@ -1865,8 +1866,122 @@ Test('Transfer handler', transferHandlerTest => {
         hasDuplicateHash: false
       }))
 
+      Cyril.processAbortMessage.returns({ positionChanges: [{ participantCurrencyId: 7 }], transferStateChanges: [], patchNotifications: [] })
+      const positionTopicMap = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION
+      const originalBulkAbortTopic = positionTopicMap.BULK_ABORT
+      positionTopicMap.BULK_ABORT = 'topic-transfer-position-batch'
+
+      try {
+        const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+        test.equal(result, true)
+        test.ok(TransferService.handlePayeeResponse.calledOnce, 'the payee error is recorded')
+        test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
+        const [, params, opts] = Kafka.proceed.getCall(0).args
+        test.deepEqual(opts.eventDetail, { functionality: 'position', action: 'bulk-abort' }, 'as a bulk-abort position message')
+        test.equal(opts.messageKey, '7', 'keyed by the account of the cyrilResult\'s first position change (the payer)')
+        test.equal(opts.topicNameOverride, 'topic-transfer-position-batch', 'to the topic of EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.BULK_ABORT')
+        test.deepEqual(params.message.value.content.context.cyrilResult.positionChanges, [{ participantCurrencyId: 7 }], 'with the cyrilResult the batch position handler releases from')
+        test.equal(String(opts.fspiopError.errorInformation.errorCode), '5105', 'with the payee\'s error')
+      } finally {
+        positionTopicMap.BULK_ABORT = originalBulkAbortTopic
+      }
+      test.end()
+    })
+
+    fulfilTest.test('send a BULK_ABORT with an undefined error code to the position topic with a validation error', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1',
+        transferState: TransferState.RESERVED
+      }))
+      localfulfilMessages[1].value.content.headers['fspiop-source'] = 'dfsp2'
+      localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[1].value.content.payload = { errorInformation: { errorCode: '9999', errorDescription: 'not in the API' } }
+      localfulfilMessages[1].value.metadata.event.action = 'bulk-abort'
+      Kafka.proceed.returns(true)
+      Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+      Cyril.processAbortMessage.returns({ positionChanges: [{ participantCurrencyId: 7 }], transferStateChanges: [], patchNotifications: [] })
+
       const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
       test.equal(result, true)
+      test.ok(TransferService.handlePayeeResponse.calledOnce, 'the error is recorded once')
+      test.equal(TransferService.handlePayeeResponse.getCall(0).args[3].errorInformation.errorCode, '3100', 'as a validation error')
+      test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
+      const [, params, opts] = Kafka.proceed.getCall(0).args
+      test.equal(opts.messageKey, '7', 'keyed by the payer\'s account from the cyrilResult')
+      test.ok('topicNameOverride' in opts, 'routed by EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.BULK_ABORT')
+      test.ok(params.message.value.content.context.cyrilResult, 'with the cyrilResult')
+      test.equal(opts.fspiopError.errorInformation.errorCode, '3100', 'with the validation error')
+      test.end()
+    })
+
+    fulfilTest.test('send an ABORT with an undefined error code to the position topic with a validation error and the cyrilResult', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1',
+        transferState: TransferState.RESERVED
+      }))
+      localfulfilMessages[1].value.content.headers['fspiop-source'] = 'dfsp2'
+      localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[1].value.content.payload = { errorInformation: { errorCode: '9999', errorDescription: 'not in the API' } }
+      localfulfilMessages[1].value.metadata.event.action = 'abort'
+      Kafka.proceed.returns(true)
+      Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+      Cyril.processAbortMessage.returns({ positionChanges: [{ participantCurrencyId: 7 }], transferStateChanges: [], patchNotifications: [] })
+      const positionTopicMap = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION
+      const originalAbortTopic = positionTopicMap.ABORT
+      positionTopicMap.ABORT = 'topic-transfer-position-batch'
+
+      try {
+        const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
+        test.equal(result, true)
+        test.ok(TransferService.handlePayeeResponse.calledOnce, 'the error is recorded once')
+        test.equal(TransferService.handlePayeeResponse.getCall(0).args[3].errorInformation.errorCode, '3100', 'as a validation error')
+        test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
+        const [, params, opts] = Kafka.proceed.getCall(0).args
+        test.deepEqual(opts.eventDetail, { functionality: 'position', action: 'abort' }, 'as an abort position message')
+        test.equal(opts.messageKey, '7', 'keyed by the payer\'s account from the cyrilResult')
+        test.equal(opts.topicNameOverride, 'topic-transfer-position-batch', 'to the topic of EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.ABORT')
+        test.ok(params.message.value.content.context.cyrilResult, 'with the cyrilResult')
+        test.equal(opts.fspiopError.errorInformation.errorCode, '3100', 'with the validation error')
+      } finally {
+        positionTopicMap.ABORT = originalAbortTopic
+      }
+      test.end()
+    })
+
+    fulfilTest.test('send no position message for a BULK_ABORT whose cyrilResult has no position change', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1',
+        transferState: TransferState.RESERVED
+      }))
+      localfulfilMessages[1].value.content.headers['fspiop-source'] = 'dfsp2'
+      localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[1].value.content.payload = errInfo
+      localfulfilMessages[1].value.metadata.event.action = 'bulk-abort'
+      Kafka.proceed.returns(true)
+      Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+      Cyril.processAbortMessage.returns({ positionChanges: [], transferStateChanges: [], patchNotifications: [] })
+
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
+      test.equal(result, true)
+      test.ok(Kafka.proceed.notCalled, 'no position message is sent')
       test.end()
     })
 

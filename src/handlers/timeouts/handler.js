@@ -157,7 +157,10 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
         } else if (TT.transferStateId === Enum.Transfers.TransferInternalState.RESERVED_TIMEOUT) {
           message.metadata.event.type = Type.POSITION
           message.metadata.event.action = Action.BULK_TIMEOUT_RESERVED
-          // Key position timeouts with payer account id
+          // Key position timeouts with payer account id.
+          // Assumes a bulk has no FX: the payer's account is then the account holding the reservation
+          // (effectedParticipantCurrencyId). The batch position handler releases from the account in the key,
+          // so if bulk ever supports FX, key by effectedParticipantCurrencyId as for a regular transfer.
           await Kafka.produceGeneralMessage(
             Config.KAFKA_CONFIG,
             Producer,
@@ -166,7 +169,8 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
             message,
             state,
             TT.payerParticipantCurrencyId?.toString(),
-            span
+            span,
+            Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.BULK_TIMEOUT_RESERVED
           )
         }
       }

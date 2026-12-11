@@ -131,7 +131,7 @@ const prepareFxWithoutPositionProcessing = (forex: ApiHelpers.Forex) =>
  * process them, and copies of them, as it chooses.
  */
 const sweepWithoutPositionProcessing = (expectedMessages: number): Promise<Array<MojaloopKafkaMessage>> =>
-  withPositionTopicUnconsumed(['TIMEOUT_RESERVED', 'FX_TIMEOUT_RESERVED'], async () => {
+  withPositionTopicUnconsumed(['TIMEOUT_RESERVED', 'FX_TIMEOUT_RESERVED', 'BULK_TIMEOUT_RESERVED'], async () => {
     const mark = harness.redpandaMark()
     await TimeoutHandler.timeout()
     await harness.redpandaDrain(mark, expectedMessages)
@@ -405,6 +405,37 @@ describe('handlers/timeouts: transfer timeouts with the batch position handler',
       assert.equal(await countFailedBatches(), failedBatchesStart, 'neither batch failed')
       await assertReleasedOnce(transferId)
       assertPositionDiff('payer', positionStart, await ApiHelpers.getPositionAccount(PAYER, 'USD'), { posted: 0 })
+    })
+
+    it('releases an individual transfer of a bulk once for two copies of bulk-timeout-reserved in one batch, with one result to the bulk processing handler.', async () => {
+      const [transferId, bulkTransferId] = ['7000051', 'bulk-7000051']
+      const positionStart = await ApiHelpers.getPositionAccount(PAYER, 'USD')
+      const prepareMessage = await prepareWithoutPositionProcessing(buildPayment(transferId, EXPIRES_SOON))
+      await processAsOneBatch([prepareMessage], 1)
+      await associateWithBulk(transferId, bulkTransferId)
+      await sleepSeconds(WAIT_FOR_EXPIRY_SECONDS)
+
+      const [bulkTimeoutReservedMessage] = await sweepWithoutPositionProcessing(1)
+      assert.equal(bulkTimeoutReservedMessage.topic, TOPIC_POSITION_UNCONSUMED, 'routed by EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.BULK_TIMEOUT_RESERVED')
+      assert.equal(bulkTimeoutReservedMessage.valueParsed.metadata.event.action, 'bulk-timeout-reserved')
+      assert.deepEqual(await getStateHistory(transferId), ['RECEIVED_PREPARE', 'RESERVED', 'RESERVED_TIMEOUT'])
+
+      const failedBatchesStart = await countFailedBatches()
+      const [result] = await processAsOneBatch([bulkTimeoutReservedMessage, bulkTimeoutReservedMessage], 1)
+
+      assert.equal(await countFailedBatches(), failedBatchesStart, 'the batch did not fail')
+      assert.equal(result.topic, TOPIC_BULK_PROCESSING, 'sent to the bulk processing handler')
+      assert.equal(result.valueParsed.metadata.event.type, 'bulk-processing')
+      assert.equal(result.valueParsed.metadata.event.action, 'bulk-timeout-reserved')
+      // The bulk processing handler stores the bulk result under the message's id.
+      const messageIdOf = (message: MojaloopKafkaMessage) => (message.valueParsed as { id?: string }).id
+      assert.equal(messageIdOf(result), messageIdOf(bulkTimeoutReservedMessage), 'under the incoming message\'s id')
+      assert.equal(result.valueParsed.content.uriParams.id, transferId)
+      assert.equal(result.valueParsed.content.payload.errorInformation.errorCode, '3303', 'transfer expired')
+      await assertReleasedOnce(transferId)
+      assertPositionDiff('payer', positionStart, await ApiHelpers.getPositionAccount(PAYER, 'USD'), { posted: 0 })
+
+      await sweepWithoutPositionProcessing(0)
     })
 
     it('changes nothing when a fulfil was written after the sweep, and the rest of the batch is processed.', async () => {

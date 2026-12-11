@@ -129,7 +129,7 @@ describe('handlers/tranfers/handlers', () => {
     // Check the last 2 message types.
     const topics = harness.spoolLastTopic(2)
     Snapshot.from(`[
-      "topic-transfer-position",
+      "topic-transfer-position-batch",
       "topic-notification-event"
     ]`).checkUnwrap(topics)
   })
@@ -198,7 +198,7 @@ describe('handlers/tranfers/handlers', () => {
     // Check the last 2 topics.
     const topics = harness.spoolLastTopic(2)
     Snapshot.from(`[
-      "topic-transfer-position",
+      "topic-transfer-position-batch",
       "topic-notification-event"
     ]`).checkUnwrap(topics)
   })
@@ -237,7 +237,7 @@ describe('handlers/tranfers/handlers', () => {
     // Check the last 2 message types.
     const topics = harness.spoolLastTopic(2)
     Snapshot.from(`[
-      "topic-transfer-position",
+      "topic-transfer-position-batch",
       "topic-notification-event"
     ]`).checkUnwrap(topics)
   })
@@ -314,7 +314,7 @@ describe('handlers/tranfers/handlers', () => {
     // Check the last messages.
     const topics = harness.spoolLastTopic(2)
     Snapshot.from(`[
-      "topic-transfer-position",
+      "topic-transfer-position-batch",
       "topic-notification-event"
     ]`).checkUnwrap(topics)
   })
@@ -364,7 +364,7 @@ describe('handlers/tranfers/handlers', () => {
     // Check the last messages.
     const topics = harness.spoolLastTopic(2)
     Snapshot.from(`[
-      "topic-transfer-position",
+      "topic-transfer-position-batch",
       "topic-notification-event"
     ]`).checkUnwrap(topics)
   })
@@ -490,7 +490,7 @@ describe('handlers/tranfers/handlers', () => {
 
     const lastTopics = harness.spoolLastTopic(2)
     Snapshot.from(`[
-      "topic-transfer-position",
+      "topic-transfer-position-batch",
       "topic-notification-event"
     ]`).checkUnwrap(lastTopics)
 

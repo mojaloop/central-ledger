@@ -695,6 +695,28 @@ describe('handlers/positions/handlerBatch', () => {
       await assertPayerPositionMoved(payerStart, 100)
     })
 
+    it('releases the payer once for an abort whose error code is undefined, as a validation error.', async () => {
+      const transferId = '3000241'
+      const payments = buildPayments('dfsp_dup', [transferId], '100.00')
+      const payerStart = await ApiHelpers.getPositionAccount('dfsp_dup', 'USD')
+      await prepareAndReserve(payments)
+      const abortFulfilMessage: any = payments[0].buildMessageAbort()
+      abortFulfilMessage.value.content.payload.errorInformation.errorCode = '9999'
+      const [abortMessage] = await fulfilWithoutPositionProcessing(
+        [abortFulfilMessage],
+        { topicMapKey: 'ABORT', action: 'abort' }
+      )
+      assert.ok(abortMessage.valueParsed.content.context?.cyrilResult?.positionChanges?.length, 'the abort carries a cyrilResult')
+
+      const failedBatchesStart = await countFailedBatches()
+      const notifications = await processAsOneBatch([abortMessage], 1)
+
+      assert.equal(await countFailedBatches(), failedBatchesStart, 'the batch did not fail')
+      assert.deepEqual(errorCodesOf(notifications), ['3100'], 'the payer is told with a validation error')
+      await assertAbortedOnce(transferId)
+      await assertPayerPositionMoved(payerStart, 0)
+    })
+
     it('releases the payer once when two batches with the same abort run at the same time.', async () => {
       const transferId = '3000221'
       const payments = buildPayments('dfsp_dup', [transferId], '100.00')

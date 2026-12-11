@@ -249,7 +249,7 @@ describe('handlers/transfers: fulfil callbacks may only change a transfer they a
     message.value.content.payload.fulfilment = WRONG_FULFILMENT
     await handlerAll.fulfil(null, [message])
     await harness.redpandaDrain(mark, 2)
-    const abortMessages = harness.spoolLast(2).filter(m => m.topic === 'topic-transfer-position')
+    const abortMessages = harness.spoolLast(2).filter(m => m.topic === 'topic-transfer-position-batch')
     assert.equal(abortMessages.length, 1, 'the abort goes to the position handler')
     assert.equal(abortMessages[0].valueParsed.metadata.event.action, 'abort-validation')
     await waitForState(transferId, 'ABORTED_ERROR')

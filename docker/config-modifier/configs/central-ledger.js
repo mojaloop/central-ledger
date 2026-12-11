@@ -25,9 +25,9 @@ module.exports = {
     EVENT_TYPE_ACTION_TOPIC_MAP: {
       POSITION: {
         PREPARE: 'topic-transfer-position-batch',
-        BULK_PREPARE: null,
+        BULK_PREPARE: 'topic-transfer-position-batch',
         COMMIT: 'topic-transfer-position-batch',
-        BULK_COMMIT: null,
+        BULK_COMMIT: 'topic-transfer-position-batch',
         RESERVE: 'topic-transfer-position-batch'
       }
     },
