@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [20.6.3](https://github.com/mojaloop/central-ledger/compare/v20.6.2...v20.6.3) (2026-12-11)
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([0a2ad4f](https://github.com/mojaloop/central-ledger/commit/0a2ad4f5107a50babf70ba17f3730217d3731169))
+
+
+### Documentation
+
+* document releasing settlement in the central-ledger image [mojaloop/[#4599](https://github.com/mojaloop/central-ledger/issues/4599)] ([#1325](https://github.com/mojaloop/central-ledger/issues/1325)) ([d61ad16](https://github.com/mojaloop/central-ledger/commit/d61ad161e6306a7ffcf6b867bf7e5182601d5ef2))
+
 ### [20.6.2](https://github.com/mojaloop/central-ledger/compare/v20.6.1...v20.6.2) (2026-12-08)
 
 
