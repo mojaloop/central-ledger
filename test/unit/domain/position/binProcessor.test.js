@@ -1061,5 +1061,38 @@ Test('BinProcessor', async (binProcessorTest) => {
     iterateThroughBinsTest.end()
   })
 
+  binProcessorTest.test('binActionFor and isBulkAction should', async (bulkActionTest) => {
+    const Action = Enum.Events.Event.Action
+    const bulkToRegular = [
+      [Action.BULK_PREPARE, Action.PREPARE],
+      [Action.BULK_COMMIT, Action.COMMIT],
+      [Action.BULK_ABORT, Action.ABORT],
+      [Action.BULK_TIMEOUT_RESERVED, Action.TIMEOUT_RESERVED]
+    ]
+
+    bulkActionTest.test('process each bulk action in the bin of its regular action', async (test) => {
+      for (const [bulkAction, regularAction] of bulkToRegular) {
+        test.equal(BinProcessor.binActionFor(bulkAction), regularAction, `${bulkAction} -> ${regularAction}`)
+        test.ok(BinProcessor.isBulkAction(bulkAction), `${bulkAction} is a bulk action`)
+      }
+      test.end()
+    })
+
+    bulkActionTest.test('leave every other action in its own bin', async (test) => {
+      const otherActions = [
+        Action.PREPARE, Action.FX_PREPARE, Action.COMMIT, Action.RESERVE, Action.FX_RESERVE, Action.ABORT, Action.ABORT_VALIDATION,
+        Action.FX_ABORT, Action.FX_ABORT_VALIDATION, Action.TIMEOUT_RESERVED, Action.FX_TIMEOUT_RESERVED,
+        Action.BULK_TIMEOUT_RECEIVED, Action.BULK_PROCESSING, 'toString', undefined
+      ]
+      for (const action of otherActions) {
+        test.equal(BinProcessor.binActionFor(action), action, `${action} stays ${action}`)
+        test.notOk(BinProcessor.isBulkAction(action), `${action} is not a bulk position action`)
+      }
+      test.end()
+    })
+
+    bulkActionTest.end()
+  })
+
   binProcessorTest.end()
 })

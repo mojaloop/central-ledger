@@ -45,6 +45,7 @@ const Metrics = require('@mojaloop/central-services-metrics')
 const Config = require('../../lib/config')
 const TimeoutService = require('../../domain/timeout')
 const rethrow = require('../../shared/rethrow')
+const { getPositionTopic } = require('../../shared/positionTopic')
 const { createLock } = require('../../lib/distLock')
 const { logger } = require('../../shared/logger')
 const { TIMEOUT_HANDLER_DIST_LOCK_KEY } = require('../../shared/constants')
@@ -136,7 +137,7 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
             state,
             TT.effectedParticipantCurrencyId?.toString(),
             span,
-            Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.TIMEOUT_RESERVED
+            getPositionTopic()
           )
         }
       } else { // individual transfer from a bulk
@@ -157,7 +158,10 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
         } else if (TT.transferStateId === Enum.Transfers.TransferInternalState.RESERVED_TIMEOUT) {
           message.metadata.event.type = Type.POSITION
           message.metadata.event.action = Action.BULK_TIMEOUT_RESERVED
-          // Key position timeouts with payer account id
+          // Key position timeouts with payer account id.
+          // Assumes a bulk has no FX: the payer's account is then the account holding the reservation
+          // (effectedParticipantCurrencyId). The batch position handler releases from the account in the key,
+          // so if bulk ever supports FX, key by effectedParticipantCurrencyId as for a regular transfer.
           await Kafka.produceGeneralMessage(
             Config.KAFKA_CONFIG,
             Producer,
@@ -166,7 +170,8 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
             message,
             state,
             TT.payerParticipantCurrencyId?.toString(),
-            span
+            span,
+            getPositionTopic()
           )
         }
       }
@@ -364,7 +369,7 @@ const _processFxTimedOutTransfers = async (fxTransferTimeoutList) => {
           state,
           fTT.effectedParticipantCurrencyId?.toString(),
           span,
-          Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.FX_TIMEOUT_RESERVED
+          getPositionTopic()
         )
       }
     } catch (err) {

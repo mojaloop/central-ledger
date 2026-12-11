@@ -36,6 +36,7 @@ const { Type, Action } = Enum.Events.Event
 const { SOURCE, DESTINATION, PROXY } = Enum.Http.Headers.FSPIOP
 const { TransferState, TransferInternalState } = Enum.Transfers
 const rethrow = require('../../shared/rethrow')
+const { getPositionTopic } = require('../../shared/positionTopic')
 const consumerCommit = true
 const fromSwitch = true
 
@@ -134,7 +135,7 @@ class FxFulfilService {
         fromSwitch,
         toDestination: fxTransfer.externalInitiatingFspName || fxTransfer.initiatingFspName,
         messageKey: participantCurrencyId.toString(),
-        topicNameOverride: this.Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.FX_ABORT
+        topicNameOverride: getPositionTopic(this.Config)
       })
     } else {
       const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
@@ -341,7 +342,7 @@ class FxFulfilService {
         consumerCommit,
         eventDetail,
         messageKey: participantCurrencyId.toString(),
-        topicNameOverride: this.Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.FX_ABORT
+        topicNameOverride: getPositionTopic(this.Config)
       })
     } else {
       const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
@@ -363,7 +364,7 @@ class FxFulfilService {
       consumerCommit,
       eventDetail,
       messageKey: transfer.counterPartyFspSourceParticipantCurrencyId.toString(),
-      topicNameOverride: this.Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.COMMIT
+      topicNameOverride: getPositionTopic(this.Config)
     })
     return true
   }
