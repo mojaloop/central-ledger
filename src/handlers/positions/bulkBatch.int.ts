@@ -45,7 +45,7 @@ import assert from 'node:assert'
 import Harness, { MojaloopKafkaMessage } from '../../testing/harness/harness'
 import * as ApiHelpers from '../../testing/api-helpers'
 import { assertPositionDiff } from '../../testing/util'
-import Config, { overrideForTesting } from '../../lib/config'
+import Config from '../../lib/config'
 import Db from '../../lib/db'
 import Metrics from '@mojaloop/central-services-metrics'
 import { Enum, Util } from '@mojaloop/central-services-shared'
@@ -59,12 +59,8 @@ import PositionBatchHandler from './handlerBatch'
 const harness = Harness.getInstance()
 
 const TOPIC_POSITION_BATCH = 'topic-transfer-position-batch'
-// No position consumer is registered on this topic when the harness runs in BATCH mode.
-const TOPIC_POSITION_UNCONSUMED = 'topic-transfer-position'
 const TOPIC_BULK_PROCESSING = 'topic-bulk-processing'
 const TOPIC_NOTIFICATION = 'topic-notification-event'
-
-const BULK_TOPIC_MAP_KEYS = ['BULK_PREPARE', 'BULK_COMMIT', 'BULK_ABORT', 'BULK_TIMEOUT_RESERVED']
 
 const PAYER = 'dfsp_bulk_payer'
 const PAYEE = 'dfsp_bulk_payee'
@@ -72,21 +68,6 @@ const PAYEE = 'dfsp_bulk_payee'
 const PAYER_NDC = 'dfsp_bulk_ndc'
 // Liquidity cover 150, high net debit cap: room for one transfer of 100.
 const PAYER_LIQ = 'dfsp_bulk_liq'
-
-/** Points the given position actions at a topic, so their messages go there. */
-const routePositionActions = (topicMapKeys: Array<string>, topic: string) => overrideForTesting({
-  KAFKA_CONFIG: { EVENT_TYPE_ACTION_TOPIC_MAP: { POSITION: Object.fromEntries(topicMapKeys.map(key => [key, topic])) } }
-} as any)
-
-/** Points the given position actions at a topic with no consumer, runs fn, then points them back at the batch topic. */
-const withPositionTopicUnconsumed = async <T>(topicMapKeys: Array<string>, fn: () => Promise<T>): Promise<T> => {
-  routePositionActions(topicMapKeys, TOPIC_POSITION_UNCONSUMED)
-  try {
-    return await fn()
-  } finally {
-    routePositionActions(topicMapKeys, TOPIC_POSITION_BATCH)
-  }
-}
 
 /**
  * Turns a transfer handler message into what the bulk prepare or bulk fulfil handler sends for an individual
@@ -101,44 +82,46 @@ const asBulkMessage = (message: any, action: string, bulkMessageId: string) => {
 
 /**
  * Sends the individual transfers of a bulk prepare to the real prepare handler, and returns the bulk-prepare
- * position messages it produced, without letting the registered batch consumer pick them up.
+ * position messages it produced, without letting the batch position handler's consumer process them: the
+ * harness passes over them, so the test can process them, and copies of them, as one batch.
  */
-const bulkPrepareWithoutPositionProcessing = (payments: Array<ApiHelpers.Payment>, bulkMessageId: string): Promise<Array<MojaloopKafkaMessage>> =>
-  withPositionTopicUnconsumed(['BULK_PREPARE'], async () => {
-    const positionMessages: Array<MojaloopKafkaMessage> = []
-    for (const payment of payments) {
-      const mark = harness.redpandaMark()
-      await handlerPrepare.prepare(null, [asBulkMessage(payment.buildMessagePrepare(), 'bulk-prepare', bulkMessageId)])
-      await harness.redpandaDrain(mark, 1)
-      const [positionMessage] = harness.spoolLast(1)
-      assert.equal(positionMessage.topic, TOPIC_POSITION_UNCONSUMED, 'routed by EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.BULK_PREPARE')
-      assert.equal(positionMessage.valueParsed.metadata.event.action, 'bulk-prepare')
-      positionMessages.push(positionMessage)
-    }
-    return positionMessages
-  })
+const bulkPrepareWithoutPositionProcessing = async (payments: Array<ApiHelpers.Payment>, bulkMessageId: string): Promise<Array<MojaloopKafkaMessage>> => {
+  const positionMessages: Array<MojaloopKafkaMessage> = []
+  for (const payment of payments) {
+    const bulkMessage = asBulkMessage(payment.buildMessagePrepare(), 'bulk-prepare', bulkMessageId)
+    harness.skipNextPositionMessage(bulkMessage.value.content.payload.transferId)
+    const mark = harness.redpandaMark()
+    await handlerPrepare.prepare(null, [bulkMessage])
+    await harness.redpandaDrain(mark, 1)
+    const [positionMessage] = harness.spoolLast(1)
+    assert.equal(positionMessage.topic, TOPIC_POSITION_BATCH, 'sent to the batch position handler')
+    assert.equal(positionMessage.valueParsed.metadata.event.action, 'bulk-prepare')
+    positionMessages.push(positionMessage)
+  }
+  return positionMessages
+}
 
 /**
  * Sends the individual transfers of a bulk fulfil to the real fulfil handler, and returns the bulk-commit or
- * bulk-abort position messages it produced, without letting the registered batch consumer pick them up.
+ * bulk-abort position messages it produced, without letting the batch position handler's consumer process them.
  */
-const bulkFulfilWithoutPositionProcessing = (
+const bulkFulfilWithoutPositionProcessing = async (
   fulfilMessages: Array<any>,
-  { topicMapKey, action }: { topicMapKey: 'BULK_COMMIT' | 'BULK_ABORT', action: 'bulk-commit' | 'bulk-abort' }
-): Promise<Array<MojaloopKafkaMessage>> =>
-  withPositionTopicUnconsumed([topicMapKey], async () => {
-    const positionMessages: Array<MojaloopKafkaMessage> = []
-    for (const fulfilMessage of fulfilMessages) {
-      const mark = harness.redpandaMark()
-      await handlerAll.fulfil(null, [fulfilMessage])
-      await harness.redpandaDrain(mark, 1)
-      const [positionMessage] = harness.spoolLast(1)
-      assert.equal(positionMessage.topic, TOPIC_POSITION_UNCONSUMED, `routed by EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.${topicMapKey}`)
-      assert.equal(positionMessage.valueParsed.metadata.event.action, action)
-      positionMessages.push(positionMessage)
-    }
-    return positionMessages
-  })
+  action: 'bulk-commit' | 'bulk-abort'
+): Promise<Array<MojaloopKafkaMessage>> => {
+  const positionMessages: Array<MojaloopKafkaMessage> = []
+  for (const fulfilMessage of fulfilMessages) {
+    harness.skipNextPositionMessage(fulfilMessage.value.content.uriParams.id)
+    const mark = harness.redpandaMark()
+    await handlerAll.fulfil(null, [fulfilMessage])
+    await harness.redpandaDrain(mark, 1)
+    const [positionMessage] = harness.spoolLast(1)
+    assert.equal(positionMessage.topic, TOPIC_POSITION_BATCH, 'sent to the batch position handler')
+    assert.equal(positionMessage.valueParsed.metadata.event.action, action)
+    positionMessages.push(positionMessage)
+  }
+  return positionMessages
+}
 
 /** The bulk fulfil handler's message for an individual transfer it commits: the payload has no transferId. */
 const bulkCommitMessage = (payment: ApiHelpers.Payment, bulkMessageId: string) => {
@@ -249,9 +232,6 @@ describe('handlers/positions/handlerBatch: bulk transfers', () => {
     // The prepare and fulfil handlers commit their kafka offsets, so their consumers must be connected.
     await handlerAll.registerPrepareHandler()
     await handlerAll.registerFulfilHandler()
-
-    // Route bulk position messages to the batch position handler, as a deployment does to use it for bulk.
-    routePositionActions(BULK_TOPIC_MAP_KEYS, TOPIC_POSITION_BATCH)
 
     // Connect the bulk processing producer before the first batch. A producer is otherwise created on its
     // topic's first message, and a batch sends its results at the same time: each would connect its own
@@ -418,7 +398,7 @@ describe('handlers/positions/handlerBatch: bulk transfers', () => {
       const payeeStart = await ApiHelpers.getPositionAccount(PAYEE, 'USD')
       const [commitMessage, otherCommitMessage] = await bulkFulfilWithoutPositionProcessing(
         payments.map(payment => bulkCommitMessage(payment, bulkMessageId)),
-        { topicMapKey: 'BULK_COMMIT', action: 'bulk-commit' }
+        'bulk-commit'
       )
 
       const results = await processAsOneBatch([commitMessage, commitMessage, otherCommitMessage], 2)
@@ -440,7 +420,7 @@ describe('handlers/positions/handlerBatch: bulk transfers', () => {
       const bulkMessageId = 'bulk-fulfil-8000201'
       const [abortMessage] = await bulkFulfilWithoutPositionProcessing(
         [bulkAbortMessage(payments[0], bulkMessageId)],
-        { topicMapKey: 'BULK_ABORT', action: 'bulk-abort' }
+        'bulk-abort'
       )
       assert.ok(abortMessage.valueParsed.content.context?.cyrilResult?.positionChanges?.length, 'the bulk-abort carries a cyrilResult')
 
@@ -463,12 +443,11 @@ describe('handlers/positions/handlerBatch: bulk transfers', () => {
       const positionStart = await ApiHelpers.getPositionAccount(PAYER, 'USD')
       const [bulkPayment, regularPayment] = buildPayments(PAYER, [bulkTransferId, regularTransferId], '100.00')
       const [bulkPositionMessage] = await bulkPrepareWithoutPositionProcessing([bulkPayment], bulkMessageId)
-      const regularPositionMessage = await withPositionTopicUnconsumed(['PREPARE'], async () => {
-        const mark = harness.redpandaMark()
-        await handlerPrepare.prepare(null, [regularPayment.buildMessagePrepare()])
-        await harness.redpandaDrain(mark, 1)
-        return harness.spoolLast(1)[0]
-      })
+      harness.skipNextPositionMessage(regularTransferId)
+      const regularMark = harness.redpandaMark()
+      await handlerPrepare.prepare(null, [regularPayment.buildMessagePrepare()])
+      await harness.redpandaDrain(regularMark, 1)
+      const [regularPositionMessage] = harness.spoolLast(1)
 
       const results = await processAsOneBatch([bulkPositionMessage, regularPositionMessage], 2)
 
@@ -483,7 +462,7 @@ describe('handlers/positions/handlerBatch: bulk transfers', () => {
   })
 
   describe('through the batch position consumer', () => {
-    it('reserves and commits an individual transfer, and releases another, routed by the bulk topic map keys.', async () => {
+    it('reserves and commits an individual transfer, and releases another, processed by the batch position handler\'s consumer.', async () => {
       const [committedId, abortedId] = ['8000401', '8000402']
       const [toCommit, toAbort] = buildPayments(PAYER, [committedId, abortedId], '100.00')
       const payerStart = await ApiHelpers.getPositionAccount(PAYER, 'USD')

@@ -51,6 +51,7 @@ const { BATCHING } = require('../../shared/constants')
 const Logger = require('../../shared/logger').logger
 const consumerCommit = true
 const rethrow = require('../../shared/rethrow')
+const { getPositionTopic } = require('../../shared/positionTopic')
 
 /**
  * @function positions
@@ -191,7 +192,7 @@ const positions = batchConfig => async (error, messages) => {
             eventStatus,
             item.messageKey,
             item.binItem.span,
-            Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.COMMIT
+            getPositionTopic()
           )
           return (Array.isArray(messages) && messages.length > 1)
             ? otel.startConsumerTracingSpan(item.binItem.message, batchConfig).executeInsideSpanContext(produce)
@@ -238,14 +239,7 @@ const registerPositionHandler = async () => {
     const batchConfig = Kafka.getKafkaConfig(Config.KAFKA_CONFIG, Enum.Kafka.Config.CONSUMER, Enum.Events.Event.Type.TRANSFER.toUpperCase(), 'POSITION_BATCH')
     validateConfig(batchConfig)
     await SettlementModelCached.initialize()
-    // If there is no mapping, use default transformGeneralTopicName
-    const topicName =
-      Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.PREPARE ||
-      Kafka.transformGeneralTopicName(
-        Config.KAFKA_CONFIG.TOPIC_TEMPLATES.GENERAL_TOPIC_TEMPLATE.TEMPLATE,
-        Enum.Events.Event.Type.POSITION,
-        Enum.Events.Event.Action.PREPARE
-      )
+    const topicName = getPositionTopic()
     const positionHandler = {
       command: positions(batchConfig),
       topicName,

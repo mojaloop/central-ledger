@@ -50,7 +50,6 @@ const Validator = require('../../../../src/handlers/transfers/validator')
 const TransferService = require('../../../../src/domain/transfer')
 const Participant = require('../../../../src/domain/participant')
 const Cyril = require('../../../../src/domain/fx/cyril')
-const Config = require('../../../../src/lib/config')
 const TransferObjectTransform = require('../../../../src/domain/transfer/transform')
 const ilp = require('../../../../src/models/transfer/ilpPacket')
 const ProxyCache = require('#src/lib/proxyCache')
@@ -1867,24 +1866,18 @@ Test('Transfer handler', transferHandlerTest => {
       }))
 
       Cyril.processAbortMessage.returns({ positionChanges: [{ participantCurrencyId: 7 }], transferStateChanges: [], patchNotifications: [] })
-      const positionTopicMap = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION
-      const originalBulkAbortTopic = positionTopicMap.BULK_ABORT
-      positionTopicMap.BULK_ABORT = 'topic-transfer-position-batch'
+      Kafka.transformGeneralTopicName.withArgs(Sinon.match.any, Enum.Events.Event.Type.TRANSFER, 'position-batch').returns('topic-transfer-position-batch')
 
-      try {
-        const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
-        test.equal(result, true)
-        test.ok(TransferService.handlePayeeResponse.calledOnce, 'the payee error is recorded')
-        test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
-        const [, params, opts] = Kafka.proceed.getCall(0).args
-        test.deepEqual(opts.eventDetail, { functionality: 'position', action: 'bulk-abort' }, 'as a bulk-abort position message')
-        test.equal(opts.messageKey, '7', 'keyed by the account of the cyrilResult\'s first position change (the payer)')
-        test.equal(opts.topicNameOverride, 'topic-transfer-position-batch', 'to the topic of EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.BULK_ABORT')
-        test.deepEqual(params.message.value.content.context.cyrilResult.positionChanges, [{ participantCurrencyId: 7 }], 'with the cyrilResult the batch position handler releases from')
-        test.equal(String(opts.fspiopError.errorInformation.errorCode), '5105', 'with the payee\'s error')
-      } finally {
-        positionTopicMap.BULK_ABORT = originalBulkAbortTopic
-      }
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+      test.equal(result, true)
+      test.ok(TransferService.handlePayeeResponse.calledOnce, 'the payee error is recorded')
+      test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
+      const [, params, opts] = Kafka.proceed.getCall(0).args
+      test.deepEqual(opts.eventDetail, { functionality: 'position', action: 'bulk-abort' }, 'as a bulk-abort position message')
+      test.equal(opts.messageKey, '7', 'keyed by the account of the cyrilResult\'s first position change (the payer)')
+      test.equal(opts.topicNameOverride, 'topic-transfer-position-batch', 'to the batch position handler\'s topic')
+      test.deepEqual(params.message.value.content.context.cyrilResult.positionChanges, [{ participantCurrencyId: 7 }], 'with the cyrilResult the batch position handler releases from')
+      test.equal(String(opts.fspiopError.errorInformation.errorCode), '5105', 'with the payee\'s error')
       test.end()
     })
 
@@ -1914,7 +1907,7 @@ Test('Transfer handler', transferHandlerTest => {
       test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
       const [, params, opts] = Kafka.proceed.getCall(0).args
       test.equal(opts.messageKey, '7', 'keyed by the payer\'s account from the cyrilResult')
-      test.ok('topicNameOverride' in opts, 'routed by EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.BULK_ABORT')
+      test.ok('topicNameOverride' in opts, 'routed to the batch position handler\'s topic')
       test.ok(params.message.value.content.context.cyrilResult, 'with the cyrilResult')
       test.equal(opts.fspiopError.errorInformation.errorCode, '3100', 'with the validation error')
       test.end()
@@ -1937,26 +1930,20 @@ Test('Transfer handler', transferHandlerTest => {
       Kafka.proceed.returns(true)
       Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
       Cyril.processAbortMessage.returns({ positionChanges: [{ participantCurrencyId: 7 }], transferStateChanges: [], patchNotifications: [] })
-      const positionTopicMap = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION
-      const originalAbortTopic = positionTopicMap.ABORT
-      positionTopicMap.ABORT = 'topic-transfer-position-batch'
+      Kafka.transformGeneralTopicName.withArgs(Sinon.match.any, Enum.Events.Event.Type.TRANSFER, 'position-batch').returns('topic-transfer-position-batch')
 
-      try {
-        const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
 
-        test.equal(result, true)
-        test.ok(TransferService.handlePayeeResponse.calledOnce, 'the error is recorded once')
-        test.equal(TransferService.handlePayeeResponse.getCall(0).args[3].errorInformation.errorCode, '3100', 'as a validation error')
-        test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
-        const [, params, opts] = Kafka.proceed.getCall(0).args
-        test.deepEqual(opts.eventDetail, { functionality: 'position', action: 'abort' }, 'as an abort position message')
-        test.equal(opts.messageKey, '7', 'keyed by the payer\'s account from the cyrilResult')
-        test.equal(opts.topicNameOverride, 'topic-transfer-position-batch', 'to the topic of EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.ABORT')
-        test.ok(params.message.value.content.context.cyrilResult, 'with the cyrilResult')
-        test.equal(opts.fspiopError.errorInformation.errorCode, '3100', 'with the validation error')
-      } finally {
-        positionTopicMap.ABORT = originalAbortTopic
-      }
+      test.equal(result, true)
+      test.ok(TransferService.handlePayeeResponse.calledOnce, 'the error is recorded once')
+      test.equal(TransferService.handlePayeeResponse.getCall(0).args[3].errorInformation.errorCode, '3100', 'as a validation error')
+      test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
+      const [, params, opts] = Kafka.proceed.getCall(0).args
+      test.deepEqual(opts.eventDetail, { functionality: 'position', action: 'abort' }, 'as an abort position message')
+      test.equal(opts.messageKey, '7', 'keyed by the payer\'s account from the cyrilResult')
+      test.equal(opts.topicNameOverride, 'topic-transfer-position-batch', 'to the batch position handler\'s topic')
+      test.ok(params.message.value.content.context.cyrilResult, 'with the cyrilResult')
+      test.equal(opts.fspiopError.errorInformation.errorCode, '3100', 'with the validation error')
       test.end()
     })
 

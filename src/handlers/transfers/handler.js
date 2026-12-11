@@ -67,6 +67,7 @@ const TransferEventAction = Enum.Events.Event.Action
 const decodePayload = Util.StreamingProtocol.decodePayload
 
 const rethrow = require('../../shared/rethrow')
+const { getPositionTopic } = require('../../shared/positionTopic')
 const externalParticipantCached = require('../../models/participant/externalParticipantCached')
 const consumerCommit = true
 const fromSwitch = true
@@ -492,7 +493,7 @@ const processFulfilMessage = async (message, functionality, span) => {
           fspiopError: apiFSPIOPError,
           eventDetail,
           messageKey: participantCurrencyId.toString(),
-          topicNameOverride: Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.ABORT,
+          topicNameOverride: getPositionTopic(),
           hubName: Config.HUB_NAME
         }
       )
@@ -541,14 +542,7 @@ const processFulfilMessage = async (message, functionality, span) => {
     case TransferEventAction.COMMIT:
     case TransferEventAction.RESERVE:
     case TransferEventAction.BULK_COMMIT: {
-      let topicNameOverride
-      if (action === TransferEventAction.COMMIT) {
-        topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.COMMIT
-      } else if (action === TransferEventAction.RESERVE) {
-        topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.RESERVE
-      } else if (action === TransferEventAction.BULK_COMMIT) {
-        topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.BULK_COMMIT
-      }
+      const topicNameOverride = getPositionTopic()
 
       Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `positionTopic2--${actionLetter}12`))
       await TransferService.handlePayeeResponse(transferId, payload, action)
@@ -613,7 +607,7 @@ const processFulfilMessage = async (message, functionality, span) => {
         fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING),
         eventDetail,
         messageKey: participantCurrencyId.toString(),
-        topicNameOverride: Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.BULK_ABORT,
+        topicNameOverride: getPositionTopic(),
         hubName: Config.HUB_NAME
       })
       rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
@@ -651,7 +645,7 @@ const processFulfilMessage = async (message, functionality, span) => {
             fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING),
             eventDetail,
             messageKey: participantCurrencyId.toString(),
-            topicNameOverride: Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.ABORT,
+            topicNameOverride: getPositionTopic(),
             hubName: Config.HUB_NAME
           }
         )

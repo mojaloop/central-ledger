@@ -32,7 +32,6 @@ import assert from "node:assert"
 import Harness, { MojaloopKafkaMessage } from '../../testing/harness/harness'
 import * as ApiHelpers from '../../testing/api-helpers'
 import { assertPositionDiff } from "../../testing/util"
-import { overrideForTesting } from '../../lib/config'
 import Db from '../../lib/db'
 import Metrics from '@mojaloop/central-services-metrics'
 
@@ -44,79 +43,64 @@ import PositionBatchHandler from './handlerBatch'
 const harness = Harness.getInstance()
 
 const TOPIC_POSITION_BATCH = 'topic-transfer-position-batch'
-// No position consumer is registered on this topic when the harness runs in BATCH mode.
-const TOPIC_POSITION_UNCONSUMED = 'topic-transfer-position'
+
+/** The transfer (or fxTransfer) a transfer handler message is for: its URI's id, or the prepare's id. */
+const idOf = (message: any): string => {
+  const content = message.value.content
+  return content.uriParams?.id ?? content.payload?.transferId ?? content.payload?.commitRequestId
+}
 
 /**
  * Prepares the given transfers (or fxTransfers) with the real prepare handler, and returns the
- * position messages it produced, without letting the registered batch consumer pick them up.
- *
- * The prepare handler publishes to EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.PREPARE (FX_PREPARE for an
- * fxTransfer). While these are prepared, that is pointed at a topic with no position consumer, so
- * the test can then process all of the position messages as one batch.
+ * position messages it produced, without letting the batch position handler's consumer process them:
+ * the harness passes over the next position message for each id, so the test can process all of
+ * them as one batch.
  */
 const prepareWithoutPositionProcessing = async (
   prepares: Array<ApiHelpers.Payment | ApiHelpers.Forex>,
-  { topicMapKey, action }: { topicMapKey: 'PREPARE' | 'FX_PREPARE', action: string } = { topicMapKey: 'PREPARE', action: 'prepare' }
+  { action }: { action: string } = { action: 'prepare' }
 ): Promise<Array<MojaloopKafkaMessage>> => {
-  overrideForTesting({
-    KAFKA_CONFIG: { EVENT_TYPE_ACTION_TOPIC_MAP: { POSITION: { [topicMapKey]: TOPIC_POSITION_UNCONSUMED } } }
-  } as any)
+  const positionMessages: Array<MojaloopKafkaMessage> = []
+  for (const prepare of prepares) {
+    const prepareMessage = prepare.buildMessagePrepare()
+    harness.skipNextPositionMessage(idOf(prepareMessage))
+    const mark = harness.redpandaMark()
+    await handlerPrepare.prepare(null, [prepareMessage])
+    await harness.redpandaDrain(mark, 1)
 
-  try {
-    const positionMessages: Array<MojaloopKafkaMessage> = []
-    for (const prepare of prepares) {
-      const mark = harness.redpandaMark()
-      await handlerPrepare.prepare(null, [prepare.buildMessagePrepare()])
-      await harness.redpandaDrain(mark, 1)
-
-      const [positionMessage] = harness.spoolLast(1)
-      assert.equal(positionMessage.topic, TOPIC_POSITION_UNCONSUMED)
-      assert.equal(positionMessage.valueParsed.metadata.event.action, action)
-      positionMessages.push(positionMessage)
-    }
-    return positionMessages
-  } finally {
-    overrideForTesting({
-      KAFKA_CONFIG: { EVENT_TYPE_ACTION_TOPIC_MAP: { POSITION: { [topicMapKey]: TOPIC_POSITION_BATCH } } }
-    } as any)
+    const [positionMessage] = harness.spoolLast(1)
+    assert.equal(positionMessage.topic, TOPIC_POSITION_BATCH)
+    assert.equal(positionMessage.valueParsed.metadata.event.action, action)
+    positionMessages.push(positionMessage)
   }
+  return positionMessages
 }
 
 const prepareFxWithoutPositionProcessing = (forexes: Array<ApiHelpers.Forex>) =>
-  prepareWithoutPositionProcessing(forexes, { topicMapKey: 'FX_PREPARE', action: 'fx-prepare' })
+  prepareWithoutPositionProcessing(forexes, { action: 'fx-prepare' })
 
 /**
  * Sends the given fulfil or error callbacks to the real fulfil handler, and returns the position
- * messages it produced, without letting the registered batch consumer pick them up. Works like
- * prepareWithoutPositionProcessing, for EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.COMMIT, .RESERVE or .ABORT.
+ * messages it produced, without letting the batch position handler's consumer process them. Works like
+ * prepareWithoutPositionProcessing.
  */
 const fulfilWithoutPositionProcessing = async (
   fulfilMessages: Array<any>,
-  { topicMapKey, action }: { topicMapKey: 'COMMIT' | 'RESERVE' | 'ABORT' | 'FX_ABORT', action: string }
+  { action }: { action: string }
 ): Promise<Array<MojaloopKafkaMessage>> => {
-  overrideForTesting({
-    KAFKA_CONFIG: { EVENT_TYPE_ACTION_TOPIC_MAP: { POSITION: { [topicMapKey]: TOPIC_POSITION_UNCONSUMED } } }
-  } as any)
+  const positionMessages: Array<MojaloopKafkaMessage> = []
+  for (const fulfilMessage of fulfilMessages) {
+    harness.skipNextPositionMessage(idOf(fulfilMessage))
+    const mark = harness.redpandaMark()
+    await handlerAll.fulfil(null, [fulfilMessage])
+    await harness.redpandaDrain(mark, 1)
 
-  try {
-    const positionMessages: Array<MojaloopKafkaMessage> = []
-    for (const fulfilMessage of fulfilMessages) {
-      const mark = harness.redpandaMark()
-      await handlerAll.fulfil(null, [fulfilMessage])
-      await harness.redpandaDrain(mark, 1)
-
-      const [positionMessage] = harness.spoolLast(1)
-      assert.equal(positionMessage.topic, TOPIC_POSITION_UNCONSUMED)
-      assert.equal(positionMessage.valueParsed.metadata.event.action, action)
-      positionMessages.push(positionMessage)
-    }
-    return positionMessages
-  } finally {
-    overrideForTesting({
-      KAFKA_CONFIG: { EVENT_TYPE_ACTION_TOPIC_MAP: { POSITION: { [topicMapKey]: TOPIC_POSITION_BATCH } } }
-    } as any)
+    const [positionMessage] = harness.spoolLast(1)
+    assert.equal(positionMessage.topic, TOPIC_POSITION_BATCH)
+    assert.equal(positionMessage.valueParsed.metadata.event.action, action)
+    positionMessages.push(positionMessage)
   }
+  return positionMessages
 }
 
 /** Prepares and reserves the payments, processing their prepare position messages as one batch. */
@@ -579,7 +563,7 @@ describe('handlers/positions/handlerBatch', () => {
       const payeeStart = await ApiHelpers.getPositionAccount('dfsp_b', 'USD')
       const [commitMessage, otherCommitMessage] = await fulfilWithoutPositionProcessing(
         payments.map(payment => payment.buildMessageFulfil('COMMITTED')),
-        { topicMapKey: 'COMMIT', action: 'commit' }
+        { action: 'commit' }
       )
 
       // The duplicate copy produces no notification; each transfer's fulfil is forwarded to the payer.
@@ -598,7 +582,7 @@ describe('handlers/positions/handlerBatch', () => {
       const payeeStart = await ApiHelpers.getPositionAccount('dfsp_b', 'USD')
       const [commitMessage] = await fulfilWithoutPositionProcessing(
         [payments[0].buildMessageFulfil('COMMITTED')],
-        { topicMapKey: 'COMMIT', action: 'commit' }
+        { action: 'commit' }
       )
 
       await processAsOneBatch([commitMessage], 1)
@@ -616,7 +600,7 @@ describe('handlers/positions/handlerBatch', () => {
       const payeeStart = await ApiHelpers.getPositionAccount('dfsp_b', 'USD')
       const [commitMessage] = await fulfilWithoutPositionProcessing(
         [payments[0].buildMessageFulfil('COMMITTED')],
-        { topicMapKey: 'COMMIT', action: 'commit' }
+        { action: 'commit' }
       )
 
       // The second batch waits on the payee's position lock, then reads COMMITTED and skips the message.
@@ -644,7 +628,7 @@ describe('handlers/positions/handlerBatch', () => {
       ;(reserveFulfilMessage.value.metadata.event as { action: string }).action = 'reserve'
       const [reserveMessage] = await fulfilWithoutPositionProcessing(
         [reserveFulfilMessage],
-        { topicMapKey: 'RESERVE', action: 'reserve' }
+        { action: 'reserve' }
       )
 
       const notifications = await processAsOneBatch([reserveMessage, reserveMessage], 1)
@@ -663,7 +647,7 @@ describe('handlers/positions/handlerBatch', () => {
       await prepareAndReserve(payments)
       const [abortMessage] = await fulfilWithoutPositionProcessing(
         [payments[0].buildMessageAbort()],
-        { topicMapKey: 'ABORT', action: 'abort' }
+        { action: 'abort' }
       )
 
       await processAsOneBatch([abortMessage, abortMessage], 1)
@@ -679,7 +663,7 @@ describe('handlers/positions/handlerBatch', () => {
       await prepareAndReserve([payment])
       const [abortMessage] = await fulfilWithoutPositionProcessing(
         [payment.buildMessageAbort()],
-        { topicMapKey: 'ABORT', action: 'abort' }
+        { action: 'abort' }
       )
       await processAsOneBatch([abortMessage], 1)
       const [otherPrepareMessage] = await prepareWithoutPositionProcessing([otherPayment])
@@ -704,7 +688,7 @@ describe('handlers/positions/handlerBatch', () => {
       abortFulfilMessage.value.content.payload.errorInformation.errorCode = '9999'
       const [abortMessage] = await fulfilWithoutPositionProcessing(
         [abortFulfilMessage],
-        { topicMapKey: 'ABORT', action: 'abort' }
+        { action: 'abort' }
       )
       assert.ok(abortMessage.valueParsed.content.context?.cyrilResult?.positionChanges?.length, 'the abort carries a cyrilResult')
 
@@ -724,7 +708,7 @@ describe('handlers/positions/handlerBatch', () => {
       await prepareAndReserve(payments)
       const [abortMessage] = await fulfilWithoutPositionProcessing(
         [payments[0].buildMessageAbort()],
-        { topicMapKey: 'ABORT', action: 'abort' }
+        { action: 'abort' }
       )
 
       // The second batch waits on the payer's position lock, then reads ABORTED_ERROR and skips the message.
@@ -748,7 +732,7 @@ describe('handlers/positions/handlerBatch', () => {
       await prepareAndReserve(payments)
       const [abortValidationMessage] = await fulfilWithoutPositionProcessing(
         [buildInvalidFulfilMessage('dfsp_dup', transferId, '100.00')],
-        { topicMapKey: 'ABORT', action: 'abort-validation' }
+        { action: 'abort-validation' }
       )
 
       await processAsOneBatch([abortValidationMessage], 1)
@@ -808,7 +792,7 @@ describe('handlers/positions/handlerBatch', () => {
       const { payment } = await preparePayerSideFxPayment(transferId, commitRequestId)
       const [commitMessage] = await fulfilWithoutPositionProcessing(
         [payment.buildMessageFulfil('COMMITTED')],
-        { topicMapKey: 'COMMIT', action: 'commit' }
+        { action: 'commit' }
       )
 
       // Step 1 (credit the FXP's BWP) sends a PATCH to the FXP and a follow-up; step 2 (credit the payee's
@@ -828,7 +812,7 @@ describe('handlers/positions/handlerBatch', () => {
       const { payment } = await preparePayerSideFxPayment(transferId, commitRequestId)
       const [commitMessage] = await fulfilWithoutPositionProcessing(
         [payment.buildMessageFulfil('COMMITTED')],
-        { topicMapKey: 'COMMIT', action: 'commit' }
+        { action: 'commit' }
       )
 
       const failedBatchesStart = await countFailedBatches()
@@ -851,7 +835,7 @@ describe('handlers/positions/handlerBatch', () => {
       // FX_RESERVE is published with the COMMIT topic mapping.
       const [fxReserveMessage] = await fulfilWithoutPositionProcessing(
         [forex.buildMessageFulfil()],
-        { topicMapKey: 'COMMIT', action: 'fx-reserve' }
+        { action: 'fx-reserve' }
       )
       await processAsOneBatch([fxReserveMessage], 1)
       await payment.prepare()
@@ -874,7 +858,7 @@ describe('handlers/positions/handlerBatch', () => {
       await forex.prepare()
       const [fxAbortMessage] = await fulfilWithoutPositionProcessing(
         [buildFxAbortMessage(FX_PAYER, commitRequestId)],
-        { topicMapKey: 'FX_ABORT', action: 'fx-abort' }
+        { action: 'fx-abort' }
       )
 
       // One step (the determining transfer doesn't exist yet): release the payer's BWP, notify the payer.
@@ -892,7 +876,7 @@ describe('handlers/positions/handlerBatch', () => {
       const { payment } = await preparePayerSideFxPayment(transferId, commitRequestId)
       const [abortMessage] = await fulfilWithoutPositionProcessing(
         [payment.buildMessageAbort()],
-        { topicMapKey: 'ABORT', action: 'abort' }
+        { action: 'abort' }
       )
 
       // Step 1 (release the payer's BWP) sends a PATCH to the FXP and a follow-up; step 2 (release the

@@ -45,6 +45,7 @@ const Metrics = require('@mojaloop/central-services-metrics')
 const Config = require('../../lib/config')
 const TimeoutService = require('../../domain/timeout')
 const rethrow = require('../../shared/rethrow')
+const { getPositionTopic } = require('../../shared/positionTopic')
 const { createLock } = require('../../lib/distLock')
 const { logger } = require('../../shared/logger')
 const { TIMEOUT_HANDLER_DIST_LOCK_KEY } = require('../../shared/constants')
@@ -136,7 +137,7 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
             state,
             TT.effectedParticipantCurrencyId?.toString(),
             span,
-            Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.TIMEOUT_RESERVED
+            getPositionTopic()
           )
         }
       } else { // individual transfer from a bulk
@@ -170,7 +171,7 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
             state,
             TT.payerParticipantCurrencyId?.toString(),
             span,
-            Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.BULK_TIMEOUT_RESERVED
+            getPositionTopic()
           )
         }
       }
@@ -368,7 +369,7 @@ const _processFxTimedOutTransfers = async (fxTransferTimeoutList) => {
           state,
           fTT.effectedParticipantCurrencyId?.toString(),
           span,
-          Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.FX_TIMEOUT_RESERVED
+          getPositionTopic()
         )
       }
     } catch (err) {

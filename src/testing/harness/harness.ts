@@ -38,6 +38,7 @@ const span = EventSdk.Tracer.createSpan('thing')
 span.audit('Hopefully we dont see this!')
 
 import assert from 'assert'
+import { randomUUID } from 'crypto'
 import { execAsync } from '../exec-async'
 
 import Cache from '../../lib/cache'
@@ -56,8 +57,10 @@ const KafkaConsumer = require('@mojaloop/central-services-stream').Util.Consumer
 const Utility = require('@mojaloop/central-services-shared').Util.Kafka
 
 import AdminHandler from '../../handlers/admin/handler'
-import PositionHandler from '../../handlers/positions/handler'
 import PositionBatchHandler from '../../handlers/positions/handlerBatch'
+const { getPositionTopic } = require('../../shared/positionTopic')
+const SettlementModelCached = require('../../models/settlement/settlementModelCached')
+const decodePayload = require('@mojaloop/central-services-shared').Util.StreamingProtocol.decodePayload
 
 import ParticipantCached from '../../models/participant/participantCached'
 import ParticipantCurrencyCached from '../../models/participant/participantCurrencyCached'
@@ -118,6 +121,8 @@ export interface DependencyOptions {
  * The goal is that the integration tests are responsible for setting up and tearing down their
  * own environment.
  */
+type PositionHandlerMode = 'BATCH'
+
 export default class Harness {
   private static instance: Harness | null = null;
   private static _prng: PRNG | null = null
@@ -131,7 +136,8 @@ export default class Harness {
   private messageQueue: Array<MojaloopKafkaMessage> = []
   private messageQueuePerId: Record<string, Array<MojaloopKafkaMessage>> = {}
   private messageQueueErrors: Array<Error> = []
-  private positionHandlerType: 'NON_BATCH' | 'BATCH' = 'NON_BATCH'
+  private positionHandlerMode: PositionHandlerMode = 'BATCH'
+  private positionMessagesToSkip: Record<string, number> = {}
 
   /**
    * 
@@ -194,15 +200,13 @@ export default class Harness {
   }
 
   /**
-   * The BATCH position handler contains a bug which makes it unable to properly process 
-   * aborted transfers. Since we will be soon removing the position handlers, we work around
-   * this bug by allowing the harness to specify whether or not to use the NON_BATCH or BATCH
-   * position handler for a specific test.
-   * 
-   * The bug is related to cyrilResult not being set for a non-fx transfer, which causes the 
-   * position rest message to not be fired.
+   * Starts the dependencies and configures the application. Position messages are processed by the
+   * batch position handler, the only position handler. A test can keep a message for itself with
+   * skipNextPositionMessage().
+   *
+   * @param positionHandlerMode only 'BATCH'; kept so suites that pass it explicitly still compile.
    */
-  public async up(positionHandlerType: 'NON_BATCH' | 'BATCH' = 'BATCH') {
+  public async up(positionHandlerMode: PositionHandlerMode = 'BATCH') {
     const start = performance.now()
     await this.checkEnvironment()
 
@@ -241,28 +245,7 @@ export default class Harness {
       }
     }
 
-    this.positionHandlerType = positionHandlerType
-    let positionHandlerOverrides: Record<string, string> = {
-      PREPARE: 'topic-transfer-position',
-      COMMIT: 'topic-transfer-position',
-      RESERVE: 'topic-transfer-position',
-      TIMEOUT_RESERVED: 'topic-transfer-position',
-      ABORT: 'topic-transfer-position'
-    }
-
-    if (positionHandlerType === 'BATCH') {
-      positionHandlerOverrides = {
-        PREPARE: 'topic-transfer-position-batch',
-        FX_PREPARE: 'topic-transfer-position-batch',
-        COMMIT: 'topic-transfer-position-batch',
-        RESERVE: 'topic-transfer-position-batch',
-        FX_RESERVE: 'topic-transfer-position-batch',
-        TIMEOUT_RESERVED: 'topic-transfer-position-batch',
-        FX_TIMEOUT_RESERVED: 'topic-transfer-position-batch',
-        ABORT: 'topic-transfer-position-batch',
-        FX_ABORT: 'topic-transfer-position-batch',
-      }
-    }
+    this.positionHandlerMode = positionHandlerMode
 
     // Override the config based on the harness variables.
     const override: RecursivePartial<ApplicationConfig> = {
@@ -281,9 +264,6 @@ export default class Harness {
         }
       },
       KAFKA_CONFIG: {
-        EVENT_TYPE_ACTION_TOPIC_MAP: {
-          POSITION: positionHandlerOverrides,
-        },
         CONSUMER: {
           ADMIN: {
             TRANSFER: innerKafkaConfig,
@@ -550,19 +530,44 @@ export default class Harness {
     Enums.initialize()
     this._enums = await Enums.getEnums('all')
 
-    // Register the `topic-transfer-position` consumer
-    // Because the kafka registration uses global scope, we cannot register both the non batch
-    // and batch position handlers, in spite of the fact that they have different topics.
-    switch (this.positionHandlerType) {
-      case 'NON_BATCH':
-        await PositionHandler.registerPositionHandler()
-        break;
-      case 'BATCH':
-        await PositionBatchHandler.registerPositionHandler()
-        break;
-    }
+    // Register the batch position handler on the position topic. It passes over the messages a test
+    // keeps for itself (skipNextPositionMessage), and processes all others as in a deployment.
+    await SettlementModelCached.initialize()
+    const positionConsumerConfig = Utility.getKafkaConfig(this.config.KAFKA_CONFIG, Enum.Kafka.Config.CONSUMER, 'TRANSFER', 'POSITION_BATCH')
+    positionConsumerConfig.rdkafkaConf['client.id'] = `${positionConsumerConfig.rdkafkaConf['client.id']}-${randomUUID()}`
+    await KafkaConsumer.createHandler(getPositionTopic(), positionConsumerConfig, (error: any, messages: any) => this.consumePositionMessages(error, messages))
 
     await AdminHandler.registerAllHandlers()
+  }
+
+  /**
+   * Keeps the next position message for `id` (a transferId or commitRequestId) out of the batch position
+   * handler's consumer, so the test can process it itself, e.g. with copies of it in one batch. Call it
+   * before the handler that produces the message. Later messages for the same id, such as an FX chain's
+   * follow-up messages, are processed as usual.
+   */
+  public skipNextPositionMessage(id: string): void {
+    this.positionMessagesToSkip[id] = (this.positionMessagesToSkip[id] ?? 0) + 1
+  }
+
+  private async consumePositionMessages(error: any, messages: any): Promise<unknown> {
+    const received = Array.isArray(messages) ? messages : [messages]
+    const toProcess = received.filter(message => !this.takeSkippedPositionMessage(message))
+    if (error || toProcess.length > 0) {
+      return PositionBatchHandler.positions(error, toProcess)
+    }
+    return true
+  }
+
+  private takeSkippedPositionMessage(message: any): boolean {
+    const content = message?.value?.content
+    const payload = content?.payload ? decodePayload(content.payload) : undefined
+    const id = content?.uriParams?.id ?? payload?.transferId ?? payload?.commitRequestId
+    if (id && this.positionMessagesToSkip[id] > 0) {
+      this.positionMessagesToSkip[id]--
+      return true
+    }
+    return false
   }
 
   public async teardownGlobals(): Promise<void> {
