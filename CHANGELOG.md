@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [20.6.2](https://github.com/mojaloop/central-ledger/compare/v20.6.1...v20.6.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* check the sender of a prepare when the payer or payee is in another scheme ([#1329](https://github.com/mojaloop/central-ledger/issues/1329)) ([4016cbc](https://github.com/mojaloop/central-ledger/commit/4016cbc686c1c24cd30aa9d9c0f44d3c6287f53b))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([79e99f3](https://github.com/mojaloop/central-ledger/commit/79e99f39c65e1182c04718b37f336930377d54ba))
+
 ### [20.6.1](https://github.com/mojaloop/central-ledger/compare/v20.6.0...v20.6.1) (2026-12-08)
 
 
