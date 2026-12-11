@@ -47,7 +47,7 @@ See [Releases](#releases).
 
 ### Build from Source
 
-You can also build it directly from source: [https://github.com/mojaloop/central-ledger](hhttps://github.com/mojaloop/central-ledger)
+You can also build it directly from source: [https://github.com/mojaloop/central-ledger](https://github.com/mojaloop/central-ledger)
 
 However, take note of the default argument in the [Dockerfile](./Dockerfile) for `NODE_VERSION`:
 
@@ -506,10 +506,13 @@ with both `--grossSettlement` and `--rules`, and for two processes that read the
 
 - Start the two handlers with their own commands from the table above, and set
   `CLEDG_HANDLERS__DISABLED=true` for the API process, so that it does not register them as well.
-  That setting stops every handler in the API process, the ledger's own included. A deployment that
-  relied on the API process for those has to start them in handler processes first, for example
-  `npm run start:handlers -- h --prepare --position --fulfil --get --timeout --admin`;
-  `npm run start:handlers -- h --help` lists every flag.
+  That setting stops every handler in the API process: the ledger's own, the deferred settlement
+  handler and, where MongoDB is enabled, the bulk handlers. A deployment that relied on the API
+  process for those has to start them in handler processes first, for example
+  `npm run start:handlers -- h --prepare --position --fulfil --get --timeout --admin`, plus
+  `--deferredSettlement` from the table above. Where `MONGODB.DISABLED` is `false`, add
+  `--bulkprepare --bulkfulfil --bulkprocessing --bulkget`; a bulk handler refuses to start without
+  MongoDB. `npm run start:handlers -- h --help` lists every flag.
 - Give each of the two a complete config file of its own, with a different `group.id` under
   `KAFKA.CONSUMER.NOTIFICATION.EVENT.config.rdkafkaConf`. Set `PATH_TO_CONFIG_FILE` to the file's
   absolute path, or mount the file over `/opt/app/config/default.json`. The key contains a dot, which
