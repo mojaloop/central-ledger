@@ -38,7 +38,7 @@ const span = EventSdk.Tracer.createSpan('thing')
 span.audit('Hopefully we dont see this!')
 
 import assert from 'assert'
-import { randomUUID } from 'crypto'
+import { randomInt, randomUUID } from 'node:crypto'
 import { execAsync } from '../exec-async'
 
 import Cache from '../../lib/cache'
@@ -183,7 +183,7 @@ export default class Harness {
 
   public static getInstance(): Harness {
     if (!Harness.instance) {
-      let run = Math.floor(Math.random() * (100000 - 10000) + 10000)
+      let run = randomInt(10000, 100000)
       if (process.env.RUN) {
         try {
           run = Number.parseInt(process.env.RUN)
