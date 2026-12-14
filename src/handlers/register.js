@@ -106,7 +106,8 @@ const registerAllHandlers = async () => {
   try {
     Logger.isInfoEnabled && Logger.info('registerAllHandlers() - Registering all handlers.')
     await handlers.transfers.registerAllHandlers()
-    await handlers.positions.registerAllHandlers()
+    // Every position message goes to the batch position handler's topic, so it is the one to run.
+    await handlers.positionsBatch.registerAllHandlers()
     await handlers.timeouts.registerAllHandlers()
     await handlers.admin.registerAdminHandlers()
     await handlers.bulk.registerAllHandlers()
