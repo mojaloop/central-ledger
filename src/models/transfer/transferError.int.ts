@@ -25,13 +25,14 @@
 
  ******/
 import { after, before, describe, it } from "node:test"
+import assert from 'node:assert'
 import Harness from '../../testing/harness/harness'
 import { Snapshot } from "../../testing/snapshot"
 import * as ApiHelpers from '../../testing/api-helpers'
+import Db from '../../lib/db'
 
 import TransferHandler from '../../handlers/transfers/handler'
 const harness = Harness.getInstance()
-const TransferError = require('./transferError')
 
 describe('models/tranfer/transferError', () => {
   before(async () => {
@@ -89,8 +90,10 @@ describe('models/tranfer/transferError', () => {
     await harness.down()
   })
 
-  it('insert() is called on a failed payment.', async () => {
-    // Create payment which will liquidity check.
+  // The batch position handler records a liquidity rejection on the transfer's state change only: unlike the
+  // single-message position handler, it writes no transferError row (design decision R4; follow-up O13).
+  it('a payment rejected for liquidity by the batch position handler has no transferError row.', async () => {
+    // Create payment which will fail the liquidity check.
     await ApiHelpers.buildPayment()
       .deps(harness, TransferHandler)
       .parties('dfsp_a', 'dfsp_b')
@@ -99,14 +102,16 @@ describe('models/tranfer/transferError', () => {
       .build()
       .prepare()
 
-    // Look up the transferErrors table.
-    const transferError = await TransferError.getByTransferId('1000001')
+    const latestState = await Db.getKnex()('transferStateChange')
+      .where({ transferId: '1000001' })
+      .orderBy('transferStateChangeId', 'desc')
+      .first('transferStateId', 'reason')
     Snapshot.from(`{
-      "transferId": "1000001",
-      "transferStateChangeId": 10,
-      "errorCode": "4001",
-      "errorDescription": "Payer FSP insufficient liquidity",
-      "createdDate": :ignore
-    }`).checkUnwrap(transferError)
+      "transferStateId": "ABORTED_REJECTED",
+      "reason": "Payer FSP insufficient liquidity"
+    }`).checkUnwrap(latestState)
+
+    const transferErrorRows = await Db.getKnex()('transferError').where({ transferId: '1000001' })
+    assert.equal(transferErrorRows.length, 0, 'no transferError row')
   })
 })

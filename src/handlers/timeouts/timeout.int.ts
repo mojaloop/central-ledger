@@ -45,7 +45,6 @@ import assert from 'node:assert'
 import Harness, { MojaloopKafkaMessage } from '../../testing/harness/harness'
 import * as ApiHelpers from '../../testing/api-helpers'
 import { assertPositionDiff, sleepSeconds } from '../../testing/util'
-import { overrideForTesting } from '../../lib/config'
 import Db from '../../lib/db'
 import Metrics from '@mojaloop/central-services-metrics'
 import { Enum } from '@mojaloop/central-services-shared'
@@ -58,8 +57,6 @@ import TimeoutHandler from './handler'
 const harness = Harness.getInstance()
 
 const TOPIC_POSITION_BATCH = 'topic-transfer-position-batch'
-// No position consumer is registered on this topic when the harness runs in BATCH mode.
-const TOPIC_POSITION_UNCONSUMED = 'topic-transfer-position'
 const TOPIC_NOTIFICATION = 'topic-notification-event'
 const TOPIC_BULK_PROCESSING = 'topic-bulk-processing'
 
@@ -92,55 +89,45 @@ const buildForex = (commitRequestId: string, expirySeconds: number) => ApiHelper
   .expiry(expirySeconds)
   .build()
 
-/** Points the given position actions at a topic with no consumer, runs fn, then points them back. */
-const withPositionTopicUnconsumed = async <T>(topicMapKeys: Array<string>, fn: () => Promise<T>): Promise<T> => {
-  const route = (topic: string) => overrideForTesting({
-    KAFKA_CONFIG: { EVENT_TYPE_ACTION_TOPIC_MAP: { POSITION: Object.fromEntries(topicMapKeys.map(key => [key, topic])) } }
-  } as any)
-  route(TOPIC_POSITION_UNCONSUMED)
-  try {
-    return await fn()
-  } finally {
-    route(TOPIC_POSITION_BATCH)
-  }
-}
-
 /**
  * Prepares with the real prepare handler, and returns the position message it produced, without
- * letting the registered batch consumer pick it up.
+ * letting the batch position handler's consumer process it: the harness passes over it, so the test
+ * can process it, and copies of it, as it chooses.
  */
-const prepareWithoutPositionProcessing = (
+const prepareWithoutPositionProcessing = async (
   prepare: ApiHelpers.Payment | ApiHelpers.Forex,
-  { topicMapKey, action }: { topicMapKey: 'PREPARE' | 'FX_PREPARE', action: string } = { topicMapKey: 'PREPARE', action: 'prepare' }
-): Promise<MojaloopKafkaMessage> => withPositionTopicUnconsumed([topicMapKey], async () => {
+  { action }: { action: string } = { action: 'prepare' }
+): Promise<MojaloopKafkaMessage> => {
+  const prepareMessage: any = prepare.buildMessagePrepare()
+  harness.skipNextPositionMessage(prepareMessage.value.content.payload.transferId ?? prepareMessage.value.content.payload.commitRequestId)
   const mark = harness.redpandaMark()
-  await handlerPrepare.prepare(null, [prepare.buildMessagePrepare()])
+  await handlerPrepare.prepare(null, [prepareMessage])
   await harness.redpandaDrain(mark, 1)
   const [positionMessage] = harness.spoolLast(1)
-  assert.equal(positionMessage.topic, TOPIC_POSITION_UNCONSUMED)
+  assert.equal(positionMessage.topic, TOPIC_POSITION_BATCH)
   assert.equal(positionMessage.valueParsed.metadata.event.action, action)
   return positionMessage
-})
+}
 
 const prepareFxWithoutPositionProcessing = (forex: ApiHelpers.Forex) =>
-  prepareWithoutPositionProcessing(forex, { topicMapKey: 'FX_PREPARE', action: 'fx-prepare' })
+  prepareWithoutPositionProcessing(forex, { action: 'fx-prepare' })
 
 /**
- * Runs the real timeout sweep, and returns the messages it produced. Its timeout-reserved and
- * fx-timeout-reserved position messages are not picked up by the batch consumer, so the test can
- * process them, and copies of them, as it chooses.
+ * Runs the real timeout sweep, and returns the messages it produced. The position messages for
+ * `positionIds` (the transfers or fxTransfers the test expects to be released) are not processed by
+ * the batch position handler's consumer, so the test can process them, and copies of them, as it chooses.
  */
-const sweepWithoutPositionProcessing = (expectedMessages: number): Promise<Array<MojaloopKafkaMessage>> =>
-  withPositionTopicUnconsumed(['TIMEOUT_RESERVED', 'FX_TIMEOUT_RESERVED'], async () => {
-    const mark = harness.redpandaMark()
-    await TimeoutHandler.timeout()
-    await harness.redpandaDrain(mark, expectedMessages)
-    if (expectedMessages === 0) {
-      await assertNothingMoreProduced(mark)
-      return []
-    }
-    return harness.spoolLast(expectedMessages)
-  })
+const sweepWithoutPositionProcessing = async (expectedMessages: number, positionIds: Array<string> = []): Promise<Array<MojaloopKafkaMessage>> => {
+  for (const id of positionIds) harness.skipNextPositionMessage(id)
+  const mark = harness.redpandaMark()
+  await TimeoutHandler.timeout()
+  await harness.redpandaDrain(mark, expectedMessages)
+  if (expectedMessages === 0) {
+    await assertNothingMoreProduced(mark)
+    return []
+  }
+  return harness.spoolLast(expectedMessages)
+}
 
 /** Waits a moment, then checks that no message was produced since the mark. */
 const assertNothingMoreProduced = async (mark: number) => {
@@ -214,8 +201,8 @@ const reserveAndExpire = async (transferId: string): Promise<MojaloopKafkaMessag
   await processAsOneBatch([prepareMessage], 1)
   await sleepSeconds(WAIT_FOR_EXPIRY_SECONDS)
 
-  const [timeoutReservedMessage] = await sweepWithoutPositionProcessing(1)
-  assert.equal(timeoutReservedMessage.topic, TOPIC_POSITION_UNCONSUMED)
+  const [timeoutReservedMessage] = await sweepWithoutPositionProcessing(1, [transferId])
+  assert.equal(timeoutReservedMessage.topic, TOPIC_POSITION_BATCH)
   assert.equal(timeoutReservedMessage.valueParsed.metadata.event.action, 'timeout-reserved')
   assert.deepEqual(await getStateHistory(transferId), ['RECEIVED_PREPARE', 'RESERVED', 'RESERVED_TIMEOUT'])
   return timeoutReservedMessage
@@ -407,6 +394,37 @@ describe('handlers/timeouts: transfer timeouts with the batch position handler',
       assertPositionDiff('payer', positionStart, await ApiHelpers.getPositionAccount(PAYER, 'USD'), { posted: 0 })
     })
 
+    it('releases an individual transfer of a bulk once for two copies of bulk-timeout-reserved in one batch, with one result to the bulk processing handler.', async () => {
+      const [transferId, bulkTransferId] = ['7000051', 'bulk-7000051']
+      const positionStart = await ApiHelpers.getPositionAccount(PAYER, 'USD')
+      const prepareMessage = await prepareWithoutPositionProcessing(buildPayment(transferId, EXPIRES_SOON))
+      await processAsOneBatch([prepareMessage], 1)
+      await associateWithBulk(transferId, bulkTransferId)
+      await sleepSeconds(WAIT_FOR_EXPIRY_SECONDS)
+
+      const [bulkTimeoutReservedMessage] = await sweepWithoutPositionProcessing(1, [transferId])
+      assert.equal(bulkTimeoutReservedMessage.topic, TOPIC_POSITION_BATCH, 'sent to the batch position handler')
+      assert.equal(bulkTimeoutReservedMessage.valueParsed.metadata.event.action, 'bulk-timeout-reserved')
+      assert.deepEqual(await getStateHistory(transferId), ['RECEIVED_PREPARE', 'RESERVED', 'RESERVED_TIMEOUT'])
+
+      const failedBatchesStart = await countFailedBatches()
+      const [result] = await processAsOneBatch([bulkTimeoutReservedMessage, bulkTimeoutReservedMessage], 1)
+
+      assert.equal(await countFailedBatches(), failedBatchesStart, 'the batch did not fail')
+      assert.equal(result.topic, TOPIC_BULK_PROCESSING, 'sent to the bulk processing handler')
+      assert.equal(result.valueParsed.metadata.event.type, 'bulk-processing')
+      assert.equal(result.valueParsed.metadata.event.action, 'bulk-timeout-reserved')
+      // The bulk processing handler stores the bulk result under the message's id.
+      const messageIdOf = (message: MojaloopKafkaMessage) => (message.valueParsed as { id?: string }).id
+      assert.equal(messageIdOf(result), messageIdOf(bulkTimeoutReservedMessage), 'under the incoming message\'s id')
+      assert.equal(result.valueParsed.content.uriParams.id, transferId)
+      assert.equal(result.valueParsed.content.payload.errorInformation.errorCode, '3303', 'transfer expired')
+      await assertReleasedOnce(transferId)
+      assertPositionDiff('payer', positionStart, await ApiHelpers.getPositionAccount(PAYER, 'USD'), { posted: 0 })
+
+      await sweepWithoutPositionProcessing(0)
+    })
+
     it('changes nothing when a fulfil was written after the sweep, and the rest of the batch is processed.', async () => {
       const [transferId, otherTransferId] = ['7000031', '7000032']
       const positionStart = await ApiHelpers.getPositionAccount(PAYER, 'USD')
@@ -434,8 +452,8 @@ describe('handlers/timeouts: transfer timeouts with the batch position handler',
       await processAsOneBatch([fxPrepareMessage], 1)
       await sleepSeconds(WAIT_FOR_EXPIRY_SECONDS)
 
-      const [fxTimeoutReservedMessage] = await sweepWithoutPositionProcessing(1)
-      assert.equal(fxTimeoutReservedMessage.topic, TOPIC_POSITION_UNCONSUMED)
+      const [fxTimeoutReservedMessage] = await sweepWithoutPositionProcessing(1, [commitRequestId])
+      assert.equal(fxTimeoutReservedMessage.topic, TOPIC_POSITION_BATCH)
       assert.equal(fxTimeoutReservedMessage.valueParsed.metadata.event.action, 'fx-timeout-reserved')
 
       await processAsOneBatch([fxTimeoutReservedMessage, fxTimeoutReservedMessage], 1)

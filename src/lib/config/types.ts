@@ -313,21 +313,6 @@ interface KafkaProducerTopicConfig {
 }
 
 export interface KafkaConfig {
-  EVENT_TYPE_ACTION_TOPIC_MAP: {
-    POSITION: {
-      PREPARE: string | null,
-      FX_PREPARE: string | null,
-      BULK_PREPARE: string | null,
-      COMMIT: string | null,
-      BULK_COMMIT: string | null,
-      RESERVE: string | null,
-      FX_RESERVE: string | null,
-      TIMEOUT_RESERVED: string | null,
-      FX_TIMEOUT_RESERVED: string | null,
-      ABORT: string | null,
-      FX_ABORT: string | null,
-    }
-  },
   TOPIC_TEMPLATES: {
     PARTICIPANT_TOPIC_TEMPLATE: KafkaTopicTemplate,
     GENERAL_TOPIC_TEMPLATE: KafkaTopicTemplate,

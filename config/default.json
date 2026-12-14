@@ -123,21 +123,6 @@
     "RETRY_DELAY_MS": 50
   },
   "KAFKA": {
-    "EVENT_TYPE_ACTION_TOPIC_MAP" : {
-      "POSITION":{
-        "PREPARE": null,
-        "FX_PREPARE": "topic-transfer-position-batch",
-        "BULK_PREPARE": null,
-        "COMMIT": null,
-        "BULK_COMMIT": null,
-        "RESERVE": null,
-        "FX_RESERVE": "topic-transfer-position-batch",
-        "TIMEOUT_RESERVED": null,
-        "FX_TIMEOUT_RESERVED": "topic-transfer-position-batch",
-        "ABORT": null,
-        "FX_ABORT": "topic-transfer-position-batch"
-      }
-    },
     "TOPIC_TEMPLATES": {
       "PARTICIPANT_TOPIC_TEMPLATE": {
         "TEMPLATE": "topic-{{participantName}}-{{functionality}}-{{action}}",

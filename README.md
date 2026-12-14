@@ -120,77 +120,23 @@ The variable is read from `process.env` on every call and has no `config/default
 ERROR_HANDLING_AJV_JOI_PARITY=true
 ```
 
-### Kafka Position Event Type Action Topic Map
+### Position Messages and the Batch Position Handler
 
-In some cases, you might want to publish position type messages onto a customized topic name that
-diverges from the defaults.
+All position messages (prepare, commit, reserve, abort, timeout, their FX and bulk variants) are processed by the
+batch position handler. They go to one topic, named from the general topic template like other topics:
+`topic-transfer-position-batch` with the default template. There is no per-action topic configuration; the former
+`KAFKA.EVENT_TYPE_ACTION_TOPIC_MAP` setting is no longer read and can be removed from configuration files.
 
-You can configure the customized topic names in the config. Each position action key
-refers to position messages with associated actions.
-
-NOTE: Only POSITION.PREPARE and POSITION.COMMIT is supported at this time, with additional event-type-actions being added later when required.
-
-```
-  "KAFKA": {
-    "EVENT_TYPE_ACTION_TOPIC_MAP" : {
-      "POSITION":{
-        "PREPARE": "topic-transfer-position-batch",
-        "COMMIT": "topic-transfer-position-batch"
-      }
-    }
-  }
-```
-
-### Batch Processing Configuration Guide
-
-Batch processing can be enabled in the transfer execution flow. Follow the steps below to enable batch processing for a more efficient transfer execution:
-
-Note: The position messages with action 'FX_PREPARE', 'FX_COMMIT' and 'FX_TIMEOUT_RESERVED' are only supported in batch processing.
-
-- **Step 1:** **Create a New Kafka Topic**
-
-  Create a new Kafka topic named `topic-transfer-position-batch` to handle batch processing events.
-- **Step 2:** **Configure Action Type Mapping**
-
-  Point the prepare handler to the newly created topic for the action types that are supported in batch processing using the `KAFKA.EVENT_TYPE_ACTION_TOPIC_MAP` configuration as shown below:
-  ```
-    "KAFKA": {
-      "EVENT_TYPE_ACTION_TOPIC_MAP" : {
-        "POSITION":{
-          "PREPARE": "topic-transfer-position-batch",
-          "BULK_PREPARE": "topic-transfer-position",
-          "COMMIT": "topic-transfer-position-batch",
-          "FX_COMMIT": "topic-transfer-position-batch",
-          "BULK_COMMIT": "topic-transfer-position",
-          "RESERVE": "topic-transfer-position",
-          "FX_PREPARE": "topic-transfer-position-batch",
-          "TIMEOUT_RESERVED": "topic-transfer-position-batch",
-          "FX_TIMEOUT_RESERVED": "topic-transfer-position-batch"
-        }
-      }
-    }
-  ```
-  _NOTE_: `BULK_PREPARE` configuration property is added to aid routing of `bulk-prepare` events to non-batch handler since the batch handler does not support `bulk-prepare` events.
-
-- **Step 3:** **Run Batch Processing Handlers**
-
-  Run the position batch handler along with the existing position handler using the following configuration options:
-  - **Configure Event Type Action Topic Map for Batch Handler:**
-
-      Configure the `EVENT_TYPE_ACTION_TOPIC_MAP` parameter for the position batch handler to consume events from the new topic (topic-transfer-position-batch).
-
-  - **Set Batch Size:**
-
-      Adjust the batch size using the parameter `KAFKA.CONSUMER.TRANSFER.POSITION_BATCH.config.options.batchSize`. This parameter determines the number of messages fetched in each batch.
-
-  - **Set Consume Timeout:**
-
-      Configure the consume timeout using the parameter `KAFKA.CONSUMER.TRANSFER.POSITION_BATCH.config.options.consumeTimeout`. This parameter specifies the number of milliseconds to wait for a batch of messages to be fetched if the specified batch size of messages is not immediately available.
-
-Example Command to Run Handlers:
+The batch position handler must be running. It is started with the other handlers when they run inside the API
+process, or on its own with:
 ```
 node src/handlers/index.js handler --positionbatch
 ```
+
+The batch handler can be tuned with:
+
+- **Batch size:** `KAFKA.CONSUMER.TRANSFER.POSITION_BATCH.config.options.batchSize`, the number of messages fetched in each batch.
+- **Consume timeout:** `KAFKA.CONSUMER.TRANSFER.POSITION_BATCH.config.options.consumeTimeout`, the number of milliseconds to wait for a batch of messages to be fetched if the specified batch size of messages is not immediately available.
 
 ## API
 
@@ -509,7 +455,7 @@ with both `--grossSettlement` and `--rules`, and for two processes that read the
   That setting stops every handler in the API process: the ledger's own, the deferred settlement
   handler and, where MongoDB is enabled, the bulk handlers. A deployment that relied on the API
   process for those has to start them in handler processes first, for example
-  `npm run start:handlers -- h --prepare --position --fulfil --get --timeout --admin`, plus
+  `npm run start:handlers -- h --prepare --positionbatch --fulfil --get --timeout --admin`, plus
   `--deferredSettlement` from the table above. Where `MONGODB.DISABLED` is `false`, add
   `--bulkprepare --bulkfulfil --bulkprocessing --bulkget`; a bulk handler refuses to start without
   MongoDB. `npm run start:handlers -- h --help` lists every flag.

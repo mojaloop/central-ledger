@@ -179,6 +179,7 @@ Test('Timeout handler', TimeoutHandlerTest => {
     }
 
     timeoutTest.test('perform timeout', async (test) => {
+      Utility.transformGeneralTopicName.withArgs(Sinon.match.any, Enum.Events.Event.Type.TRANSFER, 'position-batch').returns('topic-transfer-position-batch')
       TimeoutService.getTimeoutSegment = sandbox.stub().returns(timeoutSegmentMock)
       TimeoutService.getFxTimeoutSegment = sandbox.stub().returns(timeoutSegmentMock)
       TimeoutService.cleanupTransferTimeout = sandbox.stub().returns(1)
@@ -208,6 +209,10 @@ Test('Timeout handler', TimeoutHandlerTest => {
       const bulkTimeoutReceivedCalls = produceGeneralMessageCalls.filter(call => call.args[3] === Enum.Events.Event.Action.BULK_TIMEOUT_RECEIVED)
       test.equal(bulkTimeoutReceivedCalls.length, 1, 'one bulk-timeout-received message')
       test.equal(bulkTimeoutReceivedCalls[0].args[2], 'bulk-processing', 'produced for the bulk-processing functionality')
+      const bulkTimeoutReservedCalls = produceGeneralMessageCalls.filter(call => call.args[3] === Enum.Events.Event.Action.BULK_TIMEOUT_RESERVED)
+      test.equal(bulkTimeoutReservedCalls.length, 1, 'one bulk-timeout-reserved message')
+      test.equal(bulkTimeoutReservedCalls[0].args.length, 9, 'with a topic override')
+      test.equal(bulkTimeoutReservedCalls[0].args[8], 'topic-transfer-position-batch', 'to the batch position handler\'s topic')
       test.deepEqual(result, expected, 'Expected result is returned')
       test.equal(Utility.produceGeneralMessage.callCount, 6, '6 messages were produced')
       test.end()

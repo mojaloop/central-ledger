@@ -172,7 +172,13 @@ const RULES: ReadonlyMap<string, StateRules> = new Map([
   [Action.ABORT_VALIDATION, ABORT_RULES],
   [Action.FX_RESERVE, FX_RESERVE_RULES],
   [Action.TIMEOUT_RESERVED, TIMEOUT_RESERVED_RULES],
-  [Action.FX_TIMEOUT_RESERVED, FX_TIMEOUT_RESERVED_RULES]
+  [Action.FX_TIMEOUT_RESERVED, FX_TIMEOUT_RESERVED_RULES],
+
+  // A bulk transfer's individual transfers follow the rules of the matching regular action.
+  [Action.BULK_PREPARE, PREPARE_RULES],
+  [Action.BULK_COMMIT, COMMIT_RULES],
+  [Action.BULK_ABORT, ABORT_RULES],
+  [Action.BULK_TIMEOUT_RESERVED, TIMEOUT_RESERVED_RULES]
 ])
 
 /**
