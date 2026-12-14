@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [21.0.0](https://github.com/mojaloop/central-ledger/compare/v20.6.3...v21.0.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* process bulk transfers in the batch position handler (#1331)
+
+### Features
+
+* process bulk transfers in the batch position handler ([#1331](https://github.com/mojaloop/central-ledger/issues/1331)) ([1d0dd9f](https://github.com/mojaloop/central-ledger/commit/1d0dd9fe798c4f42d0b63acc39f62ba720bdb518))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([d8b04c8](https://github.com/mojaloop/central-ledger/commit/d8b04c81ef9307e73b9cab2c05a1e8adcabdf609))
+
 ### [20.6.3](https://github.com/mojaloop/central-ledger/compare/v20.6.2...v20.6.3) (2026-12-11)
 
 
