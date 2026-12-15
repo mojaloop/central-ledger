@@ -274,7 +274,7 @@ describe('handlers/fx', () => {
       {
         "errorInformation": {
           "errorCode": "3100",
-          "errorDescription": "Generic validation error",
+          "errorDescription": "Generic validation error - Invalid FX fulfilment",
           "extensionList": {
             "extension": [
               {

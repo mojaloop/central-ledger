@@ -238,14 +238,10 @@ const _constructOrForwardAbortResultMessage = (binItem, id, from, notifyTo, isOr
 
   if (binItem.message?.value.metadata.event.action === Enum.Events.Event.Action.FX_ABORT_VALIDATION || binItem.message?.value.metadata.event.action === Enum.Events.Event.Action.ABORT_VALIDATION) {
     fromCalculated = Config.HUB_NAME
-    const apiErrorCode = ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR
-    fspiopError = ErrorHandler.Factory.createFSPIOPError(
-      apiErrorCode,
-      null,
-      null,
-      null,
-      null
-    ).toApiErrorObject(Config.ERROR_HANDLING)
+    // Keep the description the fulfil handler produced (e.g. "... - Invalid FX fulfilment")
+    fspiopError = errorInformation
+      ? ErrorHandler.Factory.createFSPIOPErrorFromErrorInformation(errorInformation, null, null).toApiErrorObject(Config.ERROR_HANDLING)
+      : ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, null, null, null, null).toApiErrorObject(Config.ERROR_HANDLING)
   } else {
     fspiopError = ErrorHandler.Factory.createFSPIOPErrorFromErrorInformation(errorInformation, null, null).toApiErrorObject(Config.ERROR_HANDLING)
   }
