@@ -439,6 +439,40 @@ Test('Timeout handler', TimeoutHandlerTest => {
       test.end()
     })
 
+    timeoutTest.test('use the distributed lock when it is enabled in config', async (test) => {
+      const distLockConfig = Config.HANDLERS_TIMEOUT.DIST_LOCK
+      const wasEnabled = distLockConfig.enabled
+      distLockConfig.enabled = true
+      try {
+        TimeoutService.getTimeoutSegment = sandbox.stub().returns(null)
+        TimeoutService.getFxTimeoutSegment = sandbox.stub().returns(null)
+        TimeoutService.cleanupTransferTimeout = sandbox.stub().returns(1)
+        TimeoutService.cleanupFxTransferTimeout = sandbox.stub().returns(1)
+        TimeoutService.getLatestTransferStateChange = sandbox.stub().returns(null)
+        TimeoutService.getLatestFxTransferStateChange = sandbox.stub().returns(null)
+        TimeoutService.timeoutExpireReserved = sandbox.stub().returns({ transferTimeoutList: null, fxTransferTimeoutList: null })
+        TimeoutService.reservedForwardedTransfers = sandbox.stub().returns({ transferForwardedList: [], fxTransferForwardedList: [] })
+        Utility.produceGeneralMessage = sandbox.stub()
+
+        const TimeoutHandlerProxy = Proxyquire('../../../../src/handlers/timeouts/handler', {
+          '../../lib/distLock': {
+            createLock: createDistLockStub
+          }
+        })
+
+        await TimeoutHandlerProxy.registerTimeoutHandler()
+        await TimeoutHandlerProxy.timeout()
+
+        test.ok(createDistLockStub.calledOnceWith(distLockConfig), 'the lock is created from HANDLERS.TIMEOUT.DIST_LOCK')
+        test.ok(DistLockStub.acquire.calledOnceWith('mutex:cl-timeout-handler', distLockConfig.lockTimeout, distLockConfig.acquireTimeout), 'the lock is acquired before the run')
+        test.ok(TimeoutService.timeoutExpireReserved.calledOnce, 'the run goes ahead once the lock is acquired')
+        test.ok(DistLockStub.release.calledOnce, 'the lock is released after the run')
+      } finally {
+        distLockConfig.enabled = wasEnabled
+      }
+      test.end()
+    })
+
     timeoutTest.test('perform timeout with forwarded transfers', async (test) => {
       const transferForwardedListMock = [
         {
