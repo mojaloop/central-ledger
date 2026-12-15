@@ -115,6 +115,40 @@ describe('lib/config/resolver', () => {
     assert.doesNotThrow(() => parseAndValidateConfig(resolved))
   })
 
+  it('reads the forwarded transfer max attempts', () => {
+    // Arrange
+    const raw = copyConfigRaw()
+    raw.HANDLERS.TIMEOUT.FORWARDED_MAX_ATTEMPTS = 5
+
+    // Act
+    const resolved = resolveConfig(raw)
+
+    // Assert
+    assert.equal(resolved.HANDLERS_TIMEOUT_FORWARDED_MAX_ATTEMPTS, 5)
+  })
+
+  it('defaults the forwarded transfer max attempts to 3 when HANDLERS.TIMEOUT.FORWARDED_MAX_ATTEMPTS is not set', () => {
+    // Arrange
+    const raw = copyConfigRaw()
+    delete raw.HANDLERS.TIMEOUT.FORWARDED_MAX_ATTEMPTS
+
+    // Act
+    const resolved = resolveConfig(raw)
+
+    // Assert
+    assert.equal(resolved.HANDLERS_TIMEOUT_FORWARDED_MAX_ATTEMPTS, 3)
+    assert.doesNotThrow(() => parseAndValidateConfig(resolved))
+  })
+
+  it('throws if HANDLERS.TIMEOUT.FORWARDED_MAX_ATTEMPTS is not a number', () => {
+    // Arrange
+    const raw = copyConfigRaw()
+    raw.HANDLERS.TIMEOUT.FORWARDED_MAX_ATTEMPTS = 'three'
+
+    // Act & Assert
+    assert.throws(() => parseAndValidateConfig(resolveConfig(raw)))
+  })
+
   it('throws if LEDGER !== LEGACY', () => {
     // Arrange
     const resolved = resolveConfig(loadConfigRaw())

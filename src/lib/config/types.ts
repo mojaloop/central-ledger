@@ -80,6 +80,7 @@ export interface ApplicationConfig {
   HANDLERS_TIMEOUT_DISABLED: boolean,
   HANDLERS_TIMEOUT_TIMEXP: string,
   HANDLERS_TIMEOUT_TIMEZONE: string,
+  HANDLERS_TIMEOUT_FORWARDED_MAX_ATTEMPTS: number,
   CACHE_CONFIG: {
     CACHE_ENABLED: boolean
     MAX_BYTE_SIZE: number,
