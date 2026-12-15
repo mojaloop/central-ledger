@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [21.0.1](https://github.com/mojaloop/central-ledger/compare/v21.0.0...v21.0.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **timeout:** restore DIST_LOCK.enabled and FORWARDED_MAX_ATTEMPTS config ([#1332](https://github.com/mojaloop/central-ledger/issues/1332)) ([52ad5c3](https://github.com/mojaloop/central-ledger/commit/52ad5c3792462afbb81614f4f53edf01ef30da58))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([82e00ec](https://github.com/mojaloop/central-ledger/commit/82e00ec18480c1a43341eea988b75bb683407ae1))
+
 ## [21.0.0](https://github.com/mojaloop/central-ledger/compare/v20.6.3...v21.0.0) (2026-12-14)
 
 
