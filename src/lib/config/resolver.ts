@@ -80,7 +80,8 @@ const resolveConfig = (rawConfig: any): UnsafeApplicationConfig => {
         port: rawConfig.DATABASE.PORT,
         user: rawConfig.DATABASE.USER,
         password: rawConfig.DATABASE.PASSWORD,
-        database: rawConfig.DATABASE.SCHEMA
+        database: rawConfig.DATABASE.SCHEMA,
+        ...defaultTo(rawConfig.DATABASE.ADDITIONAL_CONNECTION_OPTIONS, {})
       },
       pool: {
         min: rawConfig.DATABASE.POOL_MIN_SIZE,
