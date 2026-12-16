@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [21.0.4](https://github.com/mojaloop/central-ledger/compare/v21.0.3...v21.0.4) (2026-12-16)
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([59713d6](https://github.com/mojaloop/central-ledger/commit/59713d66e9f3d88cd47fa815ebfbe69e1b13b2e0))
+
+
+### CI
+
+* stop the NPM release of central-ledger [mojaloop/[#4599](https://github.com/mojaloop/central-ledger/issues/4599)] ([#1334](https://github.com/mojaloop/central-ledger/issues/1334)) ([2bc91e9](https://github.com/mojaloop/central-ledger/commit/2bc91e97df46eed9d1bd549d7c71c6574d314e07))
+
 ### [21.0.3](https://github.com/mojaloop/central-ledger/compare/v21.0.2...v21.0.3) (2026-12-16)
 
 
