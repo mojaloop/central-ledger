@@ -3,8 +3,6 @@
 [![Git Commit](https://img.shields.io/github/last-commit/mojaloop/central-ledger.svg?style=flat)](https://github.com/mojaloop/central-ledger/commits/main)
 [![Git Releases](https://img.shields.io/github/release/mojaloop/central-ledger.svg?style=flat)](https://github.com/mojaloop/central-ledger/releases)
 [![Docker pulls](https://img.shields.io/docker/pulls/mojaloop/central-ledger.svg?style=flat)](https://hub.docker.com/r/mojaloop/central-ledger)
-[![Npm Version](https://img.shields.io/npm/v/@mojaloop/central-ledger.svg?style=flat)](https://www.npmjs.com/package/@mojaloop/central-ledger)
-[![NPM Vulnerabilities](https://img.shields.io/snyk/vulnerabilities/npm/@mojaloop/central-ledger.svg?style=flat)](https://www.npmjs.com/package/@mojaloop/central-ledger)
 [![CircleCI](https://circleci.com/gh/mojaloop/central-ledger.svg?style=svg)](https://app.circleci.com/pipelines/github/mojaloop/central-ledger)
 
 The central ledger is a series of services that facilitate clearing and settlement of transfers between DFSPs, including the following functions:
@@ -397,9 +395,19 @@ and runs from this image, and `mojaloop/central-settlement` is no longer publish
 
 | Trigger | Docker tags of `mojaloop/central-ledger` | Also published |
 |---|---|---|
-| Merge to `main` | `vX.Y.Z` and `latest` | `@mojaloop/central-ledger@X.Y.Z` on npm, a GitHub release |
-| A `vX.Y.Z-snapshot.N` tag pushed by hand (`hotfix`, `perf` and `tigerbeetle` work the same way) | `vX.Y.Z-snapshot.N` and `snapshot` | npm dist-tag `snapshot`, a GitHub prerelease |
-| A push to a `major/<name>`, `minor/<name>` or `patch/<name>` branch | `vX.Y.Z-<name>.N` and `<kind>-<name>` | npm dist-tag `<kind>-<name>` |
+| Merge to `main` | `vX.Y.Z` and `latest` | a GitHub release |
+| A `vX.Y.Z-snapshot.N` tag pushed by hand (`hotfix`, `perf` and `tigerbeetle` work the same way) | `vX.Y.Z-snapshot.N` and `snapshot` | a GitHub prerelease |
+| A push to a `major/<name>`, `minor/<name>` or `patch/<name>` branch | `vX.Y.Z-<name>.N` and `<kind>-<name>` | nothing |
+
+Nothing is published to npm. [package.json](./package.json) sets `"private": true`, and the orb's
+`NPM release`, `NPM snapshot` and `NPM prerelease` jobs stop when they find it, before they publish.
+They still run and show green in a pipeline. On a `major/`, `minor/` or `patch/` branch the
+`NPM prerelease` job is also the one that bumps the version and pushes the tag, which it does before
+it looks for the flag.
+
+`@mojaloop/central-ledger` had one consumer among the Mojaloop repositories: central-settlement, which
+imported the ledger as a package. With the settlement code in this repository, nothing needs a new
+version. The versions already published stay on npm.
 
 ```mermaid
 flowchart TD
@@ -410,7 +418,6 @@ flowchart TD
     snap(["Snapshot tag pushed by hand"]) --> gates2
     gates2["Gates on the tagged commit<br/>Build saves one image to the workspace"]
     gates2 --> image["Docker release<br/>mojaloop/central-ledger: ledger and settlement"]
-    gates2 --> npm["NPM release<br/>@mojaloop/central-ledger"]
 ```
 
 On a merge to `main` the `Release` job runs `npm run release`:
@@ -516,7 +523,7 @@ git push origin vX.Y.Z-snapshot.N
 ```
 
 The tag pipeline runs every gate and then publishes what the table above lists for a snapshot tag. The
-`snapshot` Docker tag and the `snapshot` npm dist-tag move to this build.
+`snapshot` Docker tag moves to this build.
 
 ### Verifying an image
 
