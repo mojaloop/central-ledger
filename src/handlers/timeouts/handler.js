@@ -45,6 +45,7 @@ const Metrics = require('@mojaloop/central-services-metrics')
 const Config = require('../../lib/config')
 const TimeoutService = require('../../domain/timeout')
 const rethrow = require('../../shared/rethrow')
+const { getPositionTopic } = require('../../shared/positionTopic')
 const { createLock } = require('../../lib/distLock')
 const { logger } = require('../../shared/logger')
 const { TIMEOUT_HANDLER_DIST_LOCK_KEY } = require('../../shared/constants')
@@ -58,7 +59,7 @@ let isRegistered
 let running = false
 
 let distLock
-const distLockEnabled = Config.HANDLERS_TIMEOUT_DIST_LOCK_ENABLED === true
+const distLockEnabled = Config.HANDLERS_TIMEOUT?.DIST_LOCK?.enabled === true
 const distLockKey = TIMEOUT_HANDLER_DIST_LOCK_KEY
 const distLockTtl = Config.HANDLERS_TIMEOUT?.DIST_LOCK?.lockTimeout || 10000
 const distLockAcquireTimeout = Config.HANDLERS_TIMEOUT?.DIST_LOCK?.acquireTimeout || 5000
@@ -79,6 +80,13 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
   log.verbose(`processing ${transferTimeoutList.length} timed out transfers...`)
 
   for (const TT of transferTimeoutList) {
+    // The listing returns a transfer with no position change once, with no account. A transfer in
+    // RESERVED_TIMEOUT must have one: without it there is nothing to release and no key to order the
+    // message with that account's other messages.
+    if (TT.transferStateId === Enum.Transfers.TransferInternalState.RESERVED_TIMEOUT && TT.effectedParticipantCurrencyId == null) {
+      log.error(`timed out transfer in RESERVED_TIMEOUT has no position change, not sent - transferId: ${TT.transferId}`)
+      continue
+    }
     const span = EventSdk.Tracer.createSpan('cl_transfer_timeout')
     try {
       const state = Utility.StreamingProtocol.createEventState(Enum.Events.EventStatus.FAILURE.status, fspiopError.errorInformation.errorCode, fspiopError.errorInformation.errorDescription)
@@ -129,7 +137,7 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
             state,
             TT.effectedParticipantCurrencyId?.toString(),
             span,
-            Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.TIMEOUT_RESERVED
+            getPositionTopic()
           )
         }
       } else { // individual transfer from a bulk
@@ -140,7 +148,7 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
           await Kafka.produceGeneralMessage(
             Config.KAFKA_CONFIG,
             Producer,
-            Enum.Kafka.Topics.BULK_PROCESSING,
+            Type.BULK_PROCESSING,
             Action.BULK_TIMEOUT_RECEIVED,
             message,
             state,
@@ -150,7 +158,10 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
         } else if (TT.transferStateId === Enum.Transfers.TransferInternalState.RESERVED_TIMEOUT) {
           message.metadata.event.type = Type.POSITION
           message.metadata.event.action = Action.BULK_TIMEOUT_RESERVED
-          // Key position timeouts with payer account id
+          // Key position timeouts with payer account id.
+          // Assumes a bulk has no FX: the payer's account is then the account holding the reservation
+          // (effectedParticipantCurrencyId). The batch position handler releases from the account in the key,
+          // so if bulk ever supports FX, key by effectedParticipantCurrencyId as for a regular transfer.
           await Kafka.produceGeneralMessage(
             Config.KAFKA_CONFIG,
             Producer,
@@ -159,7 +170,8 @@ const _processTimedOutTransfers = async (transferTimeoutList) => {
             message,
             state,
             TT.payerParticipantCurrencyId?.toString(),
-            span
+            span,
+            getPositionTopic()
           )
         }
       }
@@ -303,6 +315,11 @@ const _processFxTimedOutTransfers = async (fxTransferTimeoutList) => {
   log.verbose(`processing ${fxTransferTimeoutList.length} timed out fxTransfers...`)
 
   for (const fTT of fxTransferTimeoutList) {
+    // As for transfers: an fxTransfer in RESERVED_TIMEOUT must have a position change to release.
+    if (fTT.transferStateId === Enum.Transfers.TransferInternalState.RESERVED_TIMEOUT && fTT.effectedParticipantCurrencyId == null) {
+      log.error(`timed out fxTransfer in RESERVED_TIMEOUT has no position change, not sent - commitRequestId: ${fTT.commitRequestId}`)
+      continue
+    }
     const span = EventSdk.Tracer.createSpan('cl_fx_transfer_timeout')
     try {
       const state = Utility.StreamingProtocol.createEventState(Enum.Events.EventStatus.FAILURE.status, fspiopError.errorInformation.errorCode, fspiopError.errorInformation.errorDescription)
@@ -352,7 +369,7 @@ const _processFxTimedOutTransfers = async (fxTransferTimeoutList) => {
           state,
           fTT.effectedParticipantCurrencyId?.toString(),
           span,
-          Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.FX_TIMEOUT_RESERVED
+          getPositionTopic()
         )
       }
     } catch (err) {

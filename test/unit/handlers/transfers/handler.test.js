@@ -1078,10 +1078,13 @@ Test('Transfer handler', transferHandlerTest => {
       // lets check if the first kafka proceed message contains an applicable error
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorCode, '3100')
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorDescription, 'Generic validation error - fspiop-destination does not match payer fsp on the Fulfil callback response')
-      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.POSITION)
-      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.ABORT_VALIDATION)
+      // A DFSP may not change another DFSP's transfer: the error goes to the sender only, and the
+      // transfer is not aborted (no state change, no position message)
+      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
+      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.COMMIT)
       test.equal(kafkaCallOne.args[2].fromSwitch, true)
-      test.equal(kafkaCallOne.args[2].messageKey, '0')
+      test.equal(kafkaCallOne.args[2].messageKey, undefined, 'no position message')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
 
       test.end()
     })
@@ -1112,11 +1115,66 @@ Test('Transfer handler', transferHandlerTest => {
       // lets check if the first kafka proceed message contains an applicable error
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorCode, '3100')
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorDescription, 'Generic validation error - fspiop-source does not match payee fsp on the Fulfil callback response')
-      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.POSITION)
-      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.ABORT_VALIDATION)
+      // A DFSP may not change another DFSP's transfer: the error goes to the sender only, and the
+      // transfer is not aborted (no state change, no position message)
+      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
+      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.COMMIT)
       test.equal(kafkaCallOne.args[2].fromSwitch, true)
-      test.equal(kafkaCallOne.args[2].messageKey, '0')
+      test.equal(kafkaCallOne.args[2].messageKey, undefined, 'no position message')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
 
+      test.end()
+    })
+
+    // A payee in another scheme: the transfer stores its proxy as the payee, and its callbacks come through that
+    // proxy, which sets fspiop-proxy.
+    for (const [description, proxy] of [['no', undefined], ['another', 'otherProxy']]) {
+      fulfilTest.test(`fail validation for a proxied payee with ${description} fspiop-proxy header`, async (test) => {
+        const localfulfilMessages = MainUtil.clone(fulfilMessages)
+        await Consumer.createHandler(topicName, config, command)
+        Kafka.transformGeneralTopicName.returns(topicName)
+        TransferService.getById.returns(Promise.resolve({
+          payeeFsp: 'payeeProxy',
+          payeeIsProxy: true,
+          payerFsp: 'dfsp1'
+        }))
+        localfulfilMessages[0].value.content.headers['fspiop-source'] = 'externalPayee'
+        localfulfilMessages[0].value.content.headers['fspiop-destination'] = 'dfsp1'
+        if (proxy) localfulfilMessages[0].value.content.headers['fspiop-proxy'] = proxy
+        Kafka.proceed.returns(true)
+
+        const result = await allTransferHandlers.fulfil(null, localfulfilMessages)
+
+        test.equal(result, true)
+        test.ok(Kafka.proceed.calledOnce, 'Kafka.proceed was called once')
+        const kafkaCallOne = Kafka.proceed.getCall(0)
+        test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorCode, '3100')
+        test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorDescription, 'Generic validation error - fspiop-proxy does not match payee proxy on the Fulfil callback response')
+        test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
+        test.equal(kafkaCallOne.args[2].fromSwitch, true)
+        test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
+        test.end()
+      })
+    }
+
+    fulfilTest.test('fail validation with the destination error when there is no fspiop-source header', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1'
+      }))
+      delete localfulfilMessages[0].value.content.headers['fspiop-source']
+      localfulfilMessages[0].value.content.headers['fspiop-destination'] = 'fspdoesnotexist'
+      Kafka.proceed.returns(true)
+
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages)
+
+      test.equal(result, true)
+      test.ok(Kafka.proceed.calledOnce, 'Kafka.proceed was called once')
+      test.equal(Kafka.proceed.getCall(0).args[2].fspiopError.errorInformation.errorDescription, 'Generic validation error - fspiop-destination does not match payer fsp on the Fulfil callback response')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
       test.end()
     })
 
@@ -1147,10 +1205,13 @@ Test('Transfer handler', transferHandlerTest => {
       // lets check if the first kafka proceed message contains an applicable error
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorCode, '3100')
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorDescription, 'Generic validation error - fspiop-source does not match payee fsp on the Fulfil callback response')
-      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.POSITION)
-      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.ABORT_VALIDATION)
+      // A DFSP may not change another DFSP's transfer: the error goes to the sender only, and the
+      // transfer is not aborted (no state change, no position message)
+      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
+      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.COMMIT)
       test.equal(kafkaCallOne.args[2].fromSwitch, true)
-      test.equal(kafkaCallOne.args[2].messageKey, '0')
+      test.equal(kafkaCallOne.args[2].messageKey, undefined, 'no position message')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
 
       test.end()
     })
@@ -1177,25 +1238,21 @@ Test('Transfer handler', transferHandlerTest => {
       // Assert
 
       test.equal(result, true)
-      test.ok(Kafka.proceed.calledTwice, 'Kafka.proceed was called twice')
+      test.ok(Kafka.proceed.calledOnce, 'Kafka.proceed was called once: no RESERVED_ABORTED notification to the payee')
 
       // fetch kafka proceed arguments
       const kafkaCallOne = Kafka.proceed.getCall(0)
-      const kafkaCallTwo = Kafka.proceed.getCall(1)
 
       // lets check if the first kafka proceed message contains an applicable error
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorCode, '3100')
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorDescription, 'Generic validation error - fspiop-destination does not match payer fsp on the Fulfil callback response')
-      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.POSITION)
-      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.ABORT_VALIDATION)
+      // A DFSP may not change another DFSP's transfer: the error goes to the sender only, and the
+      // transfer is not aborted (no state change, no position message)
+      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
+      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.COMMIT)
       test.equal(kafkaCallOne.args[2].fromSwitch, true)
-      test.equal(kafkaCallOne.args[2].messageKey, '0')
-
-      // lets check if the outbound event is sent to the notifications with the correct status
-      test.equal(kafkaCallTwo.args[1].message.value.content.payload.transferState, TransferState.ABORTED)
-      test.equal(kafkaCallTwo.args[2].eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
-      test.equal(kafkaCallTwo.args[2].eventDetail.action, Enum.Events.Event.Action.RESERVED_ABORTED)
-      test.equal(kafkaCallTwo.args[2].fromSwitch, true)
+      test.equal(kafkaCallOne.args[2].messageKey, undefined, 'no position message')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
 
       test.end()
     })
@@ -1221,25 +1278,21 @@ Test('Transfer handler', transferHandlerTest => {
 
       // Assert
       test.equal(result, true)
-      test.ok(Kafka.proceed.calledTwice, 'Kafka.proceed was called twice')
+      test.ok(Kafka.proceed.calledOnce, 'Kafka.proceed was called once: no RESERVED_ABORTED notification to the payee')
 
       // fetch kafka proceed arguments
       const kafkaCallOne = Kafka.proceed.getCall(0)
-      const kafkaCallTwo = Kafka.proceed.getCall(1)
 
       // lets check if the first kafka proceed message contains an applicable error
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorCode, '3100')
       test.equal(kafkaCallOne.args[2].fspiopError.errorInformation.errorDescription, 'Generic validation error - fspiop-source does not match payee fsp on the Fulfil callback response')
-      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.POSITION)
-      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.ABORT_VALIDATION)
+      // A DFSP may not change another DFSP's transfer: the error goes to the sender only, and the
+      // transfer is not aborted (no state change, no position message)
+      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
+      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.COMMIT)
       test.equal(kafkaCallOne.args[2].fromSwitch, true)
-      test.equal(kafkaCallOne.args[2].messageKey, '0')
-
-      // lets check if the outbound event is sent to the notifications with the correct status
-      test.equal(kafkaCallTwo.args[1].message.value.content.payload.transferState, TransferState.ABORTED)
-      test.equal(kafkaCallTwo.args[2].eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
-      test.equal(kafkaCallTwo.args[2].eventDetail.action, Enum.Events.Event.Action.RESERVED_ABORTED)
-      test.equal(kafkaCallTwo.args[2].fromSwitch, true)
+      test.equal(kafkaCallOne.args[2].messageKey, undefined, 'no position message')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
 
       test.end()
     })
@@ -1270,52 +1323,52 @@ Test('Transfer handler', transferHandlerTest => {
       test.end()
     })
 
-    fulfilTest.test('fail validation when fulfilment is undefined and state is COMMITED', async (test) => {
-      const localfulfilMessages = MainUtil.clone(fulfilMessages)
-      await Consumer.createHandler(topicName, config, command)
-      Kafka.transformGeneralTopicName.returns(topicName)
-      TransferService.getById.returns(Promise.resolve({
-        condition: 'condition',
-        payeeFsp: 'dfsp2',
-        payerFsp: 'dfsp1'
-      }))
-      TransferService.handlePayeeResponse.returns(Promise.resolve({
-        completedTimestamp: '2018-10-24T08:38:08.699-04:00'
-      }))
-      localfulfilMessages[0].value.content.headers['fspiop-source'] = 'dfsp2'
-      localfulfilMessages[0].value.content.headers['fspiop-destination'] = 'dfsp1'
-      localfulfilMessages[0].value.content.payload.fulfilment = undefined
-      Cyril.processAbortMessage.returns({
-        isFx: false,
-        positionChanges: [{
-          participantCurrencyId: 1
-        }]
+    // An invalid fulfilment aborts the transfer, so the state and expiry checks must come first: a transfer
+    // that is already final or expired gets the state error, sent to the sender only, and is never aborted
+    // again (no state write, no ABORT_VALIDATION position message).
+    for (const transferState of [TransferState.COMMITTED, TransferInternalState.ABORTED_ERROR, TransferInternalState.EXPIRED_RESERVED]) {
+      fulfilTest.test(`reject an invalid fulfilment for a ${transferState} transfer without aborting it`, async (test) => {
+        const localfulfilMessages = MainUtil.clone(fulfilMessages)
+        await Consumer.createHandler(topicName, config, command)
+        Kafka.transformGeneralTopicName.returns(topicName)
+        TransferService.getById.returns(Promise.resolve({
+          condition: 'condition',
+          payeeFsp: 'dfsp2',
+          payerFsp: 'dfsp1',
+          transferState
+        }))
+        localfulfilMessages[0].value.content.headers['fspiop-source'] = 'dfsp2'
+        localfulfilMessages[0].value.content.headers['fspiop-destination'] = 'dfsp1'
+        localfulfilMessages[0].value.content.payload.fulfilment = undefined
+        Kafka.proceed.returns(true)
+        Comparators.duplicateCheckComparator.withArgs(transfer.transferId, localfulfilMessages[0].value.content.payload).returns(Promise.resolve({
+          hasDuplicateId: false,
+          hasDuplicateHash: false
+        }))
+
+        const result = await allTransferHandlers.fulfil(null, localfulfilMessages)
+
+        test.equal(result, true)
+        test.ok(Kafka.proceed.calledOnce, 'one message: the error to the sender')
+        const { fspiopError, eventDetail, fromSwitch, messageKey } = Kafka.proceed.getCall(0).args[2]
+        test.equal(fspiopError.errorInformation.errorCode, '3100')
+        test.equal(fspiopError.errorInformation.errorDescription, 'Generic validation error - non-RESERVED transfer state')
+        test.equal(eventDetail.functionality, Enum.Events.Event.Type.NOTIFICATION)
+        test.equal(eventDetail.action, Enum.Events.Event.Action.COMMIT)
+        test.equal(fromSwitch, true, 'sent back to the sender')
+        test.equal(messageKey, undefined, 'no position message')
+        test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
+        test.ok(Cyril.processAbortMessage.notCalled, 'no abort is built')
+        test.end()
       })
+    }
 
-      TransferService.getTransferDuplicateCheck.returns(Promise.resolve(null))
-      TransferService.saveTransferDuplicateCheck.returns(Promise.resolve(null))
-      Comparators.duplicateCheckComparator.withArgs(transfer.transferId, localfulfilMessages[0].value.content.payload).returns(Promise.resolve({
-        hasDuplicateId: false,
-        hasDuplicateHash: false
-      }))
-
-      const result = await allTransferHandlers.fulfil(null, localfulfilMessages)
-      const firstCall = SpanStub.finish.getCall(0)
-
-      test.equal(firstCall.args[0], 'invalid fulfilment')
-      test.equal(firstCall.args[1].status, EventSdk.EventStatusType.failed)
-      test.equal(firstCall.args[1].code, '3100')
-      test.equal(firstCall.args[1].description, 'Generic validation error')
-      test.equal(result, true)
-
-      test.end()
-    })
-
-    fulfilTest.test('fail validation when fulfilment is undefined and state is RESERVE', async (test) => {
+    fulfilTest.test('reject an invalid fulfilment on RESERVE for an aborted transfer without aborting it again', async (test) => {
       const localfulfilMessages = MainUtil.clone(fulfilMessages)
       await Consumer.createHandler(topicName, config, command)
       Kafka.transformGeneralTopicName.returns(topicName)
       TransferService.getById.returns(Promise.resolve({
+        transferId: transfer.transferId,
         condition: 'condition',
         payeeFsp: 'dfsp2',
         payerFsp: 'dfsp1',
@@ -1323,14 +1376,45 @@ Test('Transfer handler', transferHandlerTest => {
         transferState: TransferInternalState.ABORTED_ERROR,
         transferStateEnumeration: TransferState.ABORTED
       }))
+      localfulfilMessages[0].value.content.headers['fspiop-source'] = 'dfsp2'
+      localfulfilMessages[0].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[0].value.content.payload.fulfilment = undefined
+      localfulfilMessages[0].value.content.payload.transferState = TransferState.RESERVED
+      localfulfilMessages[0].value.metadata.event.action = Enum.Events.Event.Action.RESERVE
+      Kafka.proceed.returns(true)
+      Comparators.duplicateCheckComparator.withArgs(transfer.transferId, localfulfilMessages[0].value.content.payload).returns(Promise.resolve({
+        hasDuplicateId: false,
+        hasDuplicateHash: false
+      }))
+
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages)
+
+      test.equal(result, true)
+      const calls = Kafka.proceed.getCalls().map(call => call.args[2])
+      test.equal(calls[0].fspiopError.errorInformation.errorDescription, 'Generic validation error - non-RESERVED transfer state', 'the state error to the sender')
+      test.equal(calls[0].eventDetail.action, Enum.Events.Event.Action.COMMIT)
+      test.equal(calls[1]?.eventDetail.action, Enum.Events.Event.Action.RESERVED_ABORTED, 'the existing RESERVED_ABORTED notice for RESERVE')
+      test.ok(calls.every(call => call.eventDetail.functionality !== Enum.Events.Event.Type.POSITION), 'no position message')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
+      test.end()
+    })
+
+    fulfilTest.test('abort a RESERVED transfer whose fulfilment is invalid, as before', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1',
+        transferState: TransferInternalState.RESERVED
+      }))
       TransferService.handlePayeeResponse.returns(Promise.resolve({
         completedTimestamp: '2018-10-24T08:38:08.699-04:00'
       }))
       localfulfilMessages[0].value.content.headers['fspiop-source'] = 'dfsp2'
       localfulfilMessages[0].value.content.headers['fspiop-destination'] = 'dfsp1'
       localfulfilMessages[0].value.content.payload.fulfilment = undefined
-      localfulfilMessages[0].value.content.payload.transferState = TransferState.RESERVED
-      localfulfilMessages[0].value.metadata.event.action = Enum.Events.Event.Action.RESERVE
       Cyril.processAbortMessage.returns({
         isFx: false,
         positionChanges: [{
@@ -1338,22 +1422,21 @@ Test('Transfer handler', transferHandlerTest => {
         }]
       })
       Kafka.proceed.returns(true)
-
-      TransferService.getTransferDuplicateCheck.returns(Promise.resolve(null))
-      TransferService.saveTransferDuplicateCheck.returns(Promise.resolve(null))
       Comparators.duplicateCheckComparator.withArgs(transfer.transferId, localfulfilMessages[0].value.content.payload).returns(Promise.resolve({
         hasDuplicateId: false,
         hasDuplicateHash: false
       }))
 
       const result = await allTransferHandlers.fulfil(null, localfulfilMessages)
-      const kafkaCallOne = Kafka.proceed.getCall(0)
-      console.log(kafkaCallOne.args[2])
 
-      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.POSITION)
-      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.ABORT_VALIDATION)
       test.equal(result, true)
-
+      test.ok(TransferService.handlePayeeResponse.calledWith(Sinon.match.any, Sinon.match.any, Enum.Events.Event.Action.ABORT_VALIDATION), 'RECEIVED_ERROR is recorded')
+      const { eventDetail, messageKey } = Kafka.proceed.getCall(0).args[2]
+      test.equal(eventDetail.functionality, Enum.Events.Event.Type.POSITION)
+      test.equal(eventDetail.action, Enum.Events.Event.Action.ABORT_VALIDATION, 'the abort goes to the position handler')
+      test.equal(messageKey, '1')
+      const finish = SpanStub.finish.getCall(0)
+      test.equal(finish.args[0], 'invalid fulfilment')
       test.end()
     })
 
@@ -1444,6 +1527,44 @@ Test('Transfer handler', transferHandlerTest => {
       test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.COMMIT)
       test.equal(kafkaCallOne.args[2].messageKey, '1')
       test.equal(result, true)
+      test.end()
+    })
+
+    fulfilTest.test('produce message to position topic for a proxied payee whose callback comes through its proxy', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+
+      // Here dfsp2 is the proxy, stored as the payee; the payee itself is in another scheme.
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payeeIsProxy: true,
+        payerFsp: 'dfsp1',
+        transferState: TransferState.RESERVED
+      }))
+      ilp.update.returns(Promise.resolve())
+      Validator.validateFulfilCondition.returns(true)
+      localfulfilMessages[0].value.content.headers['fspiop-source'] = 'externalPayee'
+      localfulfilMessages[0].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[0].value.content.headers['fspiop-proxy'] = 'DFSP2'
+      localfulfilMessages[0].value.content.payload.fulfilment = 'condition'
+      Kafka.proceed.returns(true)
+
+      TransferService.getTransferDuplicateCheck.returns(Promise.resolve(null))
+      TransferService.saveTransferDuplicateCheck.returns(Promise.resolve(null))
+      Comparators.duplicateCheckComparator.withArgs(transfer.transferId, localfulfilMessages[0].value.content.payload).returns(Promise.resolve({
+        hasDuplicateId: false,
+        hasDuplicateHash: false
+      }))
+
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages)
+      const kafkaCallOne = Kafka.proceed.getCall(0)
+
+      test.equal(result, true)
+      test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.POSITION)
+      test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.COMMIT)
+      test.ok(TransferService.handlePayeeResponse.calledOnce, 'the transfer is committed')
       test.end()
     })
 
@@ -1688,6 +1809,37 @@ Test('Transfer handler', transferHandlerTest => {
       test.end()
     })
 
+    fulfilTest.test('produce message to position topic for a BULK_COMMIT whose source differs from the payee in case only', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1',
+        transferState: TransferState.RESERVED
+      }))
+      ilp.update.returns(Promise.resolve())
+      Validator.validateFulfilCondition.returns(true)
+      localfulfilMessages[1].value.content.headers['fspiop-source'] = 'DFSP2'
+      localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[1].value.content.payload.fulfilment = 'condition'
+      Kafka.proceed.returns(true)
+
+      TransferService.getTransferDuplicateCheck.returns(Promise.resolve(null))
+      TransferService.saveTransferDuplicateCheck.returns(Promise.resolve(null))
+      Comparators.duplicateCheckComparator.withArgs(transfer.transferId, localfulfilMessages[1].value.content.payload).returns(Promise.resolve({
+        hasDuplicateId: false,
+        hasDuplicateHash: false
+      }))
+
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+      test.equal(result, true)
+      test.ok(TransferService.handlePayeeResponse.calledOnce, 'the transfer is committed')
+      test.equal(Kafka.proceed.lastCall.args[2].eventDetail.functionality, 'position', 'the message goes to the position topic')
+      test.end()
+    })
+
     fulfilTest.test('produce message to position topic when BULK_ABORT message is received', async (test) => {
       const localfulfilMessages = MainUtil.clone(fulfilMessages)
       await Consumer.createHandler(topicName, config, command)
@@ -1713,10 +1865,184 @@ Test('Transfer handler', transferHandlerTest => {
         hasDuplicateHash: false
       }))
 
+      Cyril.processAbortMessage.returns({ positionChanges: [{ participantCurrencyId: 7 }], transferStateChanges: [], patchNotifications: [] })
+      Kafka.transformGeneralTopicName.withArgs(Sinon.match.any, Enum.Events.Event.Type.TRANSFER, 'position-batch').returns('topic-transfer-position-batch')
+
       const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
       test.equal(result, true)
+      test.ok(TransferService.handlePayeeResponse.calledOnce, 'the payee error is recorded')
+      test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
+      const [, params, opts] = Kafka.proceed.getCall(0).args
+      test.deepEqual(opts.eventDetail, { functionality: 'position', action: 'bulk-abort' }, 'as a bulk-abort position message')
+      test.equal(opts.messageKey, '7', 'keyed by the account of the cyrilResult\'s first position change (the payer)')
+      test.equal(opts.topicNameOverride, 'topic-transfer-position-batch', 'to the batch position handler\'s topic')
+      test.deepEqual(params.message.value.content.context.cyrilResult.positionChanges, [{ participantCurrencyId: 7 }], 'with the cyrilResult the batch position handler releases from')
+      test.equal(String(opts.fspiopError.errorInformation.errorCode), '5105', 'with the payee\'s error')
       test.end()
     })
+
+    fulfilTest.test('send a BULK_ABORT with an undefined error code to the position topic with a validation error', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1',
+        transferState: TransferState.RESERVED
+      }))
+      localfulfilMessages[1].value.content.headers['fspiop-source'] = 'dfsp2'
+      localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[1].value.content.payload = { errorInformation: { errorCode: '9999', errorDescription: 'not in the API' } }
+      localfulfilMessages[1].value.metadata.event.action = 'bulk-abort'
+      Kafka.proceed.returns(true)
+      Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+      Cyril.processAbortMessage.returns({ positionChanges: [{ participantCurrencyId: 7 }], transferStateChanges: [], patchNotifications: [] })
+
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
+      test.equal(result, true)
+      test.ok(TransferService.handlePayeeResponse.calledOnce, 'the error is recorded once')
+      test.equal(TransferService.handlePayeeResponse.getCall(0).args[3].errorInformation.errorCode, '3100', 'as a validation error')
+      test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
+      const [, params, opts] = Kafka.proceed.getCall(0).args
+      test.equal(opts.messageKey, '7', 'keyed by the payer\'s account from the cyrilResult')
+      test.ok('topicNameOverride' in opts, 'routed to the batch position handler\'s topic')
+      test.ok(params.message.value.content.context.cyrilResult, 'with the cyrilResult')
+      test.equal(opts.fspiopError.errorInformation.errorCode, '3100', 'with the validation error')
+      test.end()
+    })
+
+    fulfilTest.test('send an ABORT with an undefined error code to the position topic with a validation error and the cyrilResult', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1',
+        transferState: TransferState.RESERVED
+      }))
+      localfulfilMessages[1].value.content.headers['fspiop-source'] = 'dfsp2'
+      localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[1].value.content.payload = { errorInformation: { errorCode: '9999', errorDescription: 'not in the API' } }
+      localfulfilMessages[1].value.metadata.event.action = 'abort'
+      Kafka.proceed.returns(true)
+      Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+      Cyril.processAbortMessage.returns({ positionChanges: [{ participantCurrencyId: 7 }], transferStateChanges: [], patchNotifications: [] })
+      Kafka.transformGeneralTopicName.withArgs(Sinon.match.any, Enum.Events.Event.Type.TRANSFER, 'position-batch').returns('topic-transfer-position-batch')
+
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
+      test.equal(result, true)
+      test.ok(TransferService.handlePayeeResponse.calledOnce, 'the error is recorded once')
+      test.equal(TransferService.handlePayeeResponse.getCall(0).args[3].errorInformation.errorCode, '3100', 'as a validation error')
+      test.ok(Kafka.proceed.calledOnce, 'one position message is sent')
+      const [, params, opts] = Kafka.proceed.getCall(0).args
+      test.deepEqual(opts.eventDetail, { functionality: 'position', action: 'abort' }, 'as an abort position message')
+      test.equal(opts.messageKey, '7', 'keyed by the payer\'s account from the cyrilResult')
+      test.equal(opts.topicNameOverride, 'topic-transfer-position-batch', 'to the batch position handler\'s topic')
+      test.ok(params.message.value.content.context.cyrilResult, 'with the cyrilResult')
+      test.equal(opts.fspiopError.errorInformation.errorCode, '3100', 'with the validation error')
+      test.end()
+    })
+
+    fulfilTest.test('send no position message for a BULK_ABORT whose cyrilResult has no position change', async (test) => {
+      const localfulfilMessages = MainUtil.clone(fulfilMessages)
+      await Consumer.createHandler(topicName, config, command)
+      Kafka.transformGeneralTopicName.returns(topicName)
+      TransferService.getById.returns(Promise.resolve({
+        condition: 'condition',
+        payeeFsp: 'dfsp2',
+        payerFsp: 'dfsp1',
+        transferState: TransferState.RESERVED
+      }))
+      localfulfilMessages[1].value.content.headers['fspiop-source'] = 'dfsp2'
+      localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+      localfulfilMessages[1].value.content.payload = errInfo
+      localfulfilMessages[1].value.metadata.event.action = 'bulk-abort'
+      Kafka.proceed.returns(true)
+      Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+      Cyril.processAbortMessage.returns({ positionChanges: [], transferStateChanges: [], patchNotifications: [] })
+
+      const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
+      test.equal(result, true)
+      test.ok(Kafka.proceed.notCalled, 'no position message is sent')
+      test.ok(TransferService.handlePayeeResponse.notCalled, 'the error is not recorded, so the transfer stays RESERVED')
+      test.end()
+    })
+
+    // If the cyrilResult can't be read, nothing is recorded: the transfer stays RESERVED and the timeout releases it,
+    // rather than being left RECEIVED_ERROR with no position message to release it.
+    for (const action of ['bulk-abort', 'abort']) {
+      fulfilTest.test(`record nothing for ${action} when the cyrilResult can't be read`, async (test) => {
+        const localfulfilMessages = MainUtil.clone(fulfilMessages)
+        await Consumer.createHandler(topicName, config, command)
+        Kafka.transformGeneralTopicName.returns(topicName)
+        TransferService.getById.returns(Promise.resolve({
+          condition: 'condition',
+          payeeFsp: 'dfsp2',
+          payerFsp: 'dfsp1',
+          transferState: TransferState.RESERVED
+        }))
+        localfulfilMessages[1].value.content.headers['fspiop-source'] = 'dfsp2'
+        localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+        localfulfilMessages[1].value.content.payload = errInfo
+        localfulfilMessages[1].value.metadata.event.action = action
+        Kafka.proceed.returns(true)
+        Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+        Cyril.processAbortMessage.rejects(new Error('database unavailable'))
+
+        await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
+        test.ok(Cyril.processAbortMessage.calledOnce, 'the cyrilResult is read')
+        test.ok(TransferService.handlePayeeResponse.notCalled, 'the error is not recorded')
+        test.ok(Kafka.proceed.notCalled, 'no position message is sent')
+        test.end()
+      })
+    }
+
+    // A bulk's individual transfer is acted on only if its own payee sent the bulk callback. Otherwise the
+    // transfer is left as it is and only the offset is committed.
+    for (const { action, source } of [
+      { action: 'bulk-commit', source: 'dfsp3' },
+      { action: 'bulk-abort', source: 'dfsp3' },
+      { action: 'bulk-abort', source: 'dfsp1' }
+    ]) {
+      fulfilTest.test(`leave the transfer as it is for a ${action} whose source ${source} is not its payee`, async (test) => {
+        const localfulfilMessages = MainUtil.clone(fulfilMessages)
+        await Consumer.createHandler(topicName, config, command)
+        Kafka.transformGeneralTopicName.returns(topicName)
+        TransferService.getById.returns(Promise.resolve({
+          condition: 'condition',
+          payeeFsp: 'dfsp2',
+          payerFsp: 'dfsp1',
+          transferState: TransferState.RESERVED
+        }))
+        Validator.validateFulfilCondition.returns(true)
+        localfulfilMessages[1].value.content.headers['fspiop-source'] = source
+        localfulfilMessages[1].value.content.headers['fspiop-destination'] = 'dfsp1'
+        if (action === 'bulk-abort') {
+          localfulfilMessages[1].value.content.payload = errInfo
+        } else {
+          localfulfilMessages[1].value.content.payload.fulfilment = 'condition'
+        }
+        localfulfilMessages[1].value.metadata.event.action = action
+        Kafka.proceed.returns(true)
+        Comparators.duplicateCheckComparator.returns(Promise.resolve({ hasDuplicateId: false, hasDuplicateHash: false }))
+
+        const result = await allTransferHandlers.fulfil(null, localfulfilMessages[1])
+
+        test.equal(result, true)
+        test.ok(Kafka.proceed.calledOnce, 'Kafka.proceed was called once')
+        test.equal(Kafka.proceed.getCall(0).args[2].consumerCommit, true, 'the offset is committed')
+        test.equal(Kafka.proceed.getCall(0).args[2].eventDetail, undefined, 'no message is produced')
+        test.ok(Comparators.duplicateCheckComparator.notCalled, 'nothing is recorded')
+        test.ok(TransferService.handlePayeeResponse.notCalled, 'the transfer state is not changed')
+        test.end()
+      })
+    }
 
     fulfilTest.test('produce message to position topic when validations pass - autocommit is enabled', async (test) => {
       const localfulfilMessages = MainUtil.clone(fulfilMessages)

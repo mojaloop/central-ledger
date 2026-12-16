@@ -2,6 +2,246 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [21.0.2](https://github.com/mojaloop/central-ledger/compare/v21.0.1...v21.0.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **config:** pass DATABASE.ADDITIONAL_CONNECTION_OPTIONS to the database connection ([#1333](https://github.com/mojaloop/central-ledger/issues/1333)) ([0f924a0](https://github.com/mojaloop/central-ledger/commit/0f924a0c544a7c98c37d2113e3570acbb075b792))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([aad5f15](https://github.com/mojaloop/central-ledger/commit/aad5f15f764ab45d874c5c41f007d2a0b59e86b0))
+
+### [21.0.1](https://github.com/mojaloop/central-ledger/compare/v21.0.0...v21.0.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **timeout:** restore DIST_LOCK.enabled and FORWARDED_MAX_ATTEMPTS config ([#1332](https://github.com/mojaloop/central-ledger/issues/1332)) ([52ad5c3](https://github.com/mojaloop/central-ledger/commit/52ad5c3792462afbb81614f4f53edf01ef30da58))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([82e00ec](https://github.com/mojaloop/central-ledger/commit/82e00ec18480c1a43341eea988b75bb683407ae1))
+
+## [21.0.0](https://github.com/mojaloop/central-ledger/compare/v20.6.3...v21.0.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* process bulk transfers in the batch position handler (#1331)
+
+### Features
+
+* process bulk transfers in the batch position handler ([#1331](https://github.com/mojaloop/central-ledger/issues/1331)) ([1d0dd9f](https://github.com/mojaloop/central-ledger/commit/1d0dd9fe798c4f42d0b63acc39f62ba720bdb518))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([d8b04c8](https://github.com/mojaloop/central-ledger/commit/d8b04c81ef9307e73b9cab2c05a1e8adcabdf609))
+
+### [20.6.3](https://github.com/mojaloop/central-ledger/compare/v20.6.2...v20.6.3) (2026-12-11)
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([0a2ad4f](https://github.com/mojaloop/central-ledger/commit/0a2ad4f5107a50babf70ba17f3730217d3731169))
+
+
+### Documentation
+
+* document releasing settlement in the central-ledger image [mojaloop/[#4599](https://github.com/mojaloop/central-ledger/issues/4599)] ([#1325](https://github.com/mojaloop/central-ledger/issues/1325)) ([d61ad16](https://github.com/mojaloop/central-ledger/commit/d61ad161e6306a7ffcf6b867bf7e5182601d5ef2))
+
+### [20.6.2](https://github.com/mojaloop/central-ledger/compare/v20.6.1...v20.6.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* check the sender of a prepare when the payer or payee is in another scheme ([#1329](https://github.com/mojaloop/central-ledger/issues/1329)) ([4016cbc](https://github.com/mojaloop/central-ledger/commit/4016cbc686c1c24cd30aa9d9c0f44d3c6287f53b))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([79e99f3](https://github.com/mojaloop/central-ledger/commit/79e99f39c65e1182c04718b37f336930377d54ba))
+
+### [20.6.1](https://github.com/mojaloop/central-ledger/compare/v20.6.0...v20.6.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **fx:** validate the payer of a determining transfer ([#1327](https://github.com/mojaloop/central-ledger/issues/1327)) ([430a2b4](https://github.com/mojaloop/central-ledger/commit/430a2b474ab4ced534ffbd445d497dc89cb27f24))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([0cc8881](https://github.com/mojaloop/central-ledger/commit/0cc8881a4e127094f09b0ca65ce9353dc38bcfda))
+
+## [20.6.0](https://github.com/mojaloop/central-ledger/compare/v20.5.4...v20.6.0) (2026-12-07)
+
+
+### Features
+
+* **testing:** add a tigerbeetle runner for the harness ([#1326](https://github.com/mojaloop/central-ledger/issues/1326)) ([bc31105](https://github.com/mojaloop/central-ledger/commit/bc31105c2ec363f4ebccf1fbe14e187cbe136a5c))
+* **testing:** add content-aware drainMessages() to harness ([#1318](https://github.com/mojaloop/central-ledger/issues/1318)) ([bd292ab](https://github.com/mojaloop/central-ledger/commit/bd292abd0f40b5c3a44b94e08cb7f1ea9a3361df))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([4eede67](https://github.com/mojaloop/central-ledger/commit/4eede67c0e4d696d1a3ca7932c1ce63f71c0f85b))
+
+
+### Refactors
+
+* **testing:** move `harness.ts` into testing/harness ([#1330](https://github.com/mojaloop/central-ledger/issues/1330)) ([70b06d6](https://github.com/mojaloop/central-ledger/commit/70b06d609611e1745ed00e5d46eca29081ce58e4))
+
+### [20.5.4](https://github.com/mojaloop/central-ledger/compare/v20.5.3...v20.5.4) (2026-11-27)
+
+
+### Bug Fixes
+
+* check the proxy on fulfil callbacks for a payee or FXP in another scheme ([#1323](https://github.com/mojaloop/central-ledger/issues/1323)) ([99aaef9](https://github.com/mojaloop/central-ledger/commit/99aaef97bcdfa6662994c24cdc816bdfb7108f0d))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([0f59aea](https://github.com/mojaloop/central-ledger/commit/0f59aeaf8871b1801841ba6037e304ed84091c9f))
+
+### [20.5.3](https://github.com/mojaloop/central-ledger/compare/v20.5.2...v20.5.3) (2026-11-26)
+
+
+### Bug Fixes
+
+* reject a bulk fulfil callback from the wrong party to its sender only ([#1322](https://github.com/mojaloop/central-ledger/issues/1322)) ([9dc90ab](https://github.com/mojaloop/central-ledger/commit/9dc90ab996d6b8e649f6cc629d6de7af3c33d0d8))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([7996653](https://github.com/mojaloop/central-ledger/commit/7996653191eb90aef4669c329e22a546c43c8caf))
+
+### [20.5.2](https://github.com/mojaloop/central-ledger/compare/v20.5.1...v20.5.2) (2026-11-24)
+
+
+### Bug Fixes
+
+* only the payee can decide a transfer, and only while it is reserved ([#1321](https://github.com/mojaloop/central-ledger/issues/1321)) ([bc84fec](https://github.com/mojaloop/central-ledger/commit/bc84fec976f8086dbfb3ea4e45ce1f0275074ce7))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([54e7dfe](https://github.com/mojaloop/central-ledger/commit/54e7dfe504f2d4147ddc2009889840fd9e50bec9))
+
+### [20.5.1](https://github.com/mojaloop/central-ledger/compare/v20.5.0...v20.5.1) (2026-11-20)
+
+
+### Bug Fixes
+
+* **timeouts:** notify transfers that expire before reservation, and make timeout-reserved idempotent ([#1320](https://github.com/mojaloop/central-ledger/issues/1320)) ([7e11fda](https://github.com/mojaloop/central-ledger/commit/7e11fdaa11e58dc2902021c0e1df1a1e25b5e16e))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([5dbc6dd](https://github.com/mojaloop/central-ledger/commit/5dbc6dd1185b4a1263f585b8e51f97783b566ad2))
+
+## [20.5.0](https://github.com/mojaloop/central-ledger/compare/v20.4.1...v20.5.0) (2026-11-19)
+
+
+### Features
+
+* **settlement:** port central-settlement changes since the [#1286](https://github.com/mojaloop/central-ledger/issues/1286) copy [mojaloop/[#4547](https://github.com/mojaloop/central-ledger/issues/4547)] ([#1317](https://github.com/mojaloop/central-ledger/issues/1317)) ([321d551](https://github.com/mojaloop/central-ledger/commit/321d5513a80d85e8d6358856cb4d7ff53ba519f6)), closes [mojaloop/central-settlement#478](https://github.com/mojaloop/central-settlement/issues/478) [mojaloop/central-settlement#490](https://github.com/mojaloop/central-settlement/issues/490) [mojaloop/central-settlement#497](https://github.com/mojaloop/central-settlement/issues/497) [central-settlement#478](https://github.com/mojaloop/central-settlement/issues/478) [#686](https://github.com/mojaloop/central-ledger/issues/686) [mojaloop/central-ledger#1318](https://github.com/mojaloop/central-ledger/issues/1318) [#1318](https://github.com/mojaloop/central-ledger/issues/1318) [#1318](https://github.com/mojaloop/central-ledger/issues/1318) [mojaloop/central-ledger#1318](https://github.com/mojaloop/central-ledger/issues/1318) [mojaloop/central-services-logger#89](https://github.com/mojaloop/central-services-logger/issues/89)
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([cb61475](https://github.com/mojaloop/central-ledger/commit/cb61475d68dc4e9ce28b92c2a28f5c85a6c241a9))
+
+### [20.4.1](https://github.com/mojaloop/central-ledger/compare/v20.4.0...v20.4.1) (2026-11-19)
+
+
+### Bug Fixes
+
+* make batch position handler idempotent ([#1313](https://github.com/mojaloop/central-ledger/issues/1313)) ([369cb50](https://github.com/mojaloop/central-ledger/commit/369cb5018b9e08c574e5bf1840fd7b0c609ec9a6))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([69cdf67](https://github.com/mojaloop/central-ledger/commit/69cdf670d69c9eefbef00022e9e9e859aa6ef01b))
+
+## [20.4.0](https://github.com/mojaloop/central-ledger/compare/v20.3.3...v20.4.0) (2026-11-12)
+
+
+### Features
+
+* `ledger` interface, message bus abstraction ([#1314](https://github.com/mojaloop/central-ledger/issues/1314)) ([5186ed7](https://github.com/mojaloop/central-ledger/commit/5186ed71f27059b95f509d61ac955d8248ad45fd))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([bd93a5e](https://github.com/mojaloop/central-ledger/commit/bd93a5e51b7f81e35f1ee76c540a4540554983e4))
+
+### [20.3.3](https://github.com/mojaloop/central-ledger/compare/v20.3.2...v20.3.3) (2026-11-12)
+
+
+### Bug Fixes
+
+* allow aborting expired recordFundsOut reservations ([#1310](https://github.com/mojaloop/central-ledger/issues/1310)) ([bd2b8c0](https://github.com/mojaloop/central-ledger/commit/bd2b8c022a38e1d97b018f5138b757876751f54c))
+* **deps:** override mongoose to 9.11.4 to clear security advisories ([#1316](https://github.com/mojaloop/central-ledger/issues/1316)) ([6bb40cc](https://github.com/mojaloop/central-ledger/commit/6bb40cc2f776baa694de2e701b843a6d73c42f5d))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([a27ce85](https://github.com/mojaloop/central-ledger/commit/a27ce857baf6ba9493dae3cd0d78f79a9aa56aa1))
+
+### [20.3.2](https://github.com/mojaloop/central-ledger/compare/v20.3.1...v20.3.2) (2026-11-05)
+
+
+### Bug Fixes
+
+* prepare batch liquidity loosening ([#1312](https://github.com/mojaloop/central-ledger/issues/1312)) ([bb9b115](https://github.com/mojaloop/central-ledger/commit/bb9b1150884059fc0adbe615b20fde636058eed6))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([4286e64](https://github.com/mojaloop/central-ledger/commit/4286e64e9afada6ef9fc06dd099c3002a4dca8c2))
+
+### [20.3.1](https://github.com/mojaloop/central-ledger/compare/v20.3.0...v20.3.1) (2026-10-22)
+
+
+### Bug Fixes
+
+* **settlement:** param coercion to integer due to API behavior change plus repo maintenance ([#1306](https://github.com/mojaloop/central-ledger/issues/1306)) ([6352d50](https://github.com/mojaloop/central-ledger/commit/6352d509d37cd0248b7e0288906ef07319b04a55)), closes [mojaloop/central-services-shared#539](https://github.com/mojaloop/central-services-shared/issues/539) [#1286](https://github.com/mojaloop/central-ledger/issues/1286) [#1307](https://github.com/mojaloop/central-ledger/issues/1307)
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([d095ab2](https://github.com/mojaloop/central-ledger/commit/d095ab2e9b9f78cf451de32306455a3ed2111d43))
+* update dependencies and remove legacy tap-spec formatter ([#1300](https://github.com/mojaloop/central-ledger/issues/1300)) ([593fad2](https://github.com/mojaloop/central-ledger/commit/593fad22c7d232b0bab4f5aac9b99e9de3bc20e1))
+
+## [20.3.0](https://github.com/mojaloop/central-ledger/compare/v20.2.0...v20.3.0) (2026-10-01)
+
+
+### Features
+
+* upgrade streaming lib version to add more metrics ([#1307](https://github.com/mojaloop/central-ledger/issues/1307)) ([c13f8ce](https://github.com/mojaloop/central-ledger/commit/c13f8cebfd91f4312a32182df5c915d3ebfee277))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([9aa0385](https://github.com/mojaloop/central-ledger/commit/9aa0385feadde5febf8e816b2fe7b23076d2c7e5))
+
+## [20.2.0](https://github.com/mojaloop/central-ledger/compare/v20.1.1...v20.2.0) (2026-09-17)
+
+
+### Features
+
+* adding security.txt file, accompanying changes to address pre-commit hook failures ([#1304](https://github.com/mojaloop/central-ledger/issues/1304)) ([2f2831c](https://github.com/mojaloop/central-ledger/commit/2f2831c8c6912b3fa2003de745b5062bc6ee881b))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([1625f4a](https://github.com/mojaloop/central-ledger/commit/1625f4a2d4ef8fb96a09c2f6ed77657e3230814b))
+
 ### [20.1.1](https://github.com/mojaloop/central-ledger/compare/v20.1.0...v20.1.1) (2026-09-17)
 
 

@@ -47,7 +47,7 @@ import {
 } from './util'
 import { KafkaConfig, KafkaConsumerConfig, KafkaProducerConfig } from './types'
 import PRNG from '../../testing/prng'
-import { deleteAtPath, enumeratePaths, replaceAtPath } from '../../testing/util'
+import { deleteAtPath, enumeratePaths } from '../../testing/util'
 
 describe('lib/config/util', () => {
   describe('assertString', () => {
@@ -362,10 +362,9 @@ describe('lib/config/util', () => {
      * Fuzz test for Kafka Config.
      * Mutates the Kafka Config and checks if it remains valid.
      */
-    type MutationOption = 'DELETE_ELEMENT' | 'MUTATE_ACTION_TOPIC_MAP'
+    type MutationOption = 'DELETE_ELEMENT'
     const mutationOptions: Record<string, number> = {
-      'DELETE_ELEMENT': 5,
-      'MUTATE_ACTION_TOPIC_MAP': 1
+      'DELETE_ELEMENT': 5
     }
     const weightedMutationOptions = Object.keys(mutationOptions).reduce((acc, curr: string) => {
       const occurrences = mutationOptions[curr]
@@ -378,19 +377,9 @@ describe('lib/config/util', () => {
       const choices: Array<string> = []
       // By default we expect to start with a valid config.
       let expectPassOrFail: 'FAIL' | 'PASS' = 'PASS' as unknown as 'FAIL' | 'PASS'
-      const mutatablePaths = enumeratePaths(input).filter(path =>
-        path.match(/EVENT_TYPE_ACTION_TOPIC_MAP\|POSITION\|/)
-      )
-
       const _handleDeleteElement = (input: any): void => {
         const paths = enumeratePaths(input)
         const path = prng.randomElementFrom(paths)
-
-        // Mark this path as uneligible to be mutated in future rounds.
-        const idxPath = mutatablePaths.indexOf(path)
-        if (idxPath >= 0) {
-          mutatablePaths.splice(idxPath, 1)
-        }
 
         deleteAtPath(input, path)
         choices.push(`DELETE_ELEMENT: ${path}`)
@@ -407,41 +396,12 @@ describe('lib/config/util', () => {
         }
       }
 
-      const _handleMutateActionTopicMap = (input: any): void => {
-        if (!input.EVENT_TYPE_ACTION_TOPIC_MAP || !input.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION) {
-          // We can't mutate these fields, they've been deleted.
-          return
-        }
-        if (mutatablePaths.length === 0) return
-
-        const path = prng.randomElementFrom(mutatablePaths)
-
-        // Make sure this path doesn't get mutated again by removing from the array.
-        const idxPath = mutatablePaths.indexOf(path)
-        assert(idxPath >= 0)
-        mutatablePaths.splice(idxPath, 1)
-
-        const newValue = prng.randomElementFrom([null, 'test-string', undefined, 1323])
-        replaceAtPath(input, path, newValue)
-        choices.push(`MUTATE_ACTION_TOPIC_MAP: ${path} : newValue: ${newValue}`)
-
-        if (expectPassOrFail === 'FAIL') return
-
-        // Null or string values are valid.
-        if (newValue === null || newValue === 'test-string') return
-
-        expectPassOrFail = 'FAIL'
-      }
-
       const _mutateConfig = (input: any): any => {
         const choice = prng.randomElementFrom(weightedMutationOptions)
 
         switch (choice) {
           case 'DELETE_ELEMENT':
             _handleDeleteElement(input)
-            break
-          case 'MUTATE_ACTION_TOPIC_MAP':
-            _handleMutateActionTopicMap(input)
             break
         }
 
@@ -483,6 +443,12 @@ describe('lib/config/util', () => {
           }
         }
       }
+    })
+
+    it('ignores an EVENT_TYPE_ACTION_TOPIC_MAP left in an older config: position messages always go to the batch topic', () => {
+      const config: any = makeBaseConfig()
+      config.EVENT_TYPE_ACTION_TOPIC_MAP = { POSITION: { PREPARE: null, COMMIT: 'topic-transfer-position' } }
+      assert.doesNotThrow(() => assertKafkaConfig(config))
     })
   })
 
@@ -707,21 +673,6 @@ describe('lib/config/util', () => {
 
 const makeBaseConfig = (): KafkaConfig => {
   return {
-    EVENT_TYPE_ACTION_TOPIC_MAP: {
-      POSITION: {
-        PREPARE: null,
-        FX_PREPARE: 'topic-transfer-position-batch',
-        BULK_PREPARE: null,
-        COMMIT: null,
-        BULK_COMMIT: null,
-        RESERVE: null,
-        FX_RESERVE: 'topic-transfer-position-batch',
-        TIMEOUT_RESERVED: null,
-        FX_TIMEOUT_RESERVED: 'topic-transfer-position-batch',
-        ABORT: null,
-        FX_ABORT: 'topic-transfer-position-batch'
-      }
-    },
     TOPIC_TEMPLATES: {
       PARTICIPANT_TOPIC_TEMPLATE: {
         TEMPLATE: 'topic-{{participantName}}-{{functionality}}-{{action}}',

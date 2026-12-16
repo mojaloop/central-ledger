@@ -1,5 +1,4 @@
 import { Enum, LedgerAccountTypeEnum } from '@mojaloop/central-services-shared'
-import Harness from './harness'
 
 import ParticipantService from '../domain/participant/index'
 import SettlementModelService from '../domain/settlement'
@@ -9,6 +8,7 @@ import assert from "node:assert"
 import Logger from "@mojaloop/central-services-logger"
 import { Snapshot } from './snapshot'
 import { sleepSeconds } from './util'
+import Harness from './harness/harness'
 
 const { ilpFactory, ILP_VERSIONS } = require('@mojaloop/sdk-standard-components').Ilp
 const ilpService = ilpFactory(ILP_VERSIONS.v1, { secret: 'password', logger: Logger })
@@ -99,10 +99,9 @@ export const createDfsp = async (harness: Harness, payload: CreateDfspPayload): 
       },
       initialPosition: limit.initialPosition
     }
-    const mark = harness.redpandaMark()
     let result = await ParticipantService.addLimitAndInitialPosition(name, payload)
     assert.equal(result, true)
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, name)
 
     result = await ParticipantService.getPositions(name, { currency })
     Snapshot.from(`{
@@ -129,16 +128,16 @@ export const createDfsp = async (harness: Harness, payload: CreateDfspPayload): 
     );
     assert(settlementAccount, 'Settlement account not found');
 
-    const mark = harness.redpandaMark()
+    const transferId = `${name}_${currency}_01`
     await ParticipantService.recordFundsInOut(
       payload,
-      { name, id: settlementAccount.participantCurrencyId, transferId: `${name}_${currency}_01` },
+      { name, id: settlementAccount.participantCurrencyId, transferId },
       harness.enums
     )
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, transferId)
 
-    // Annoyingly we still have a position update race condition here.
-    await sleepSeconds(2)
+    // The admin handler applies the deposit some time after the harness has consumed its message.
+    await waitForSettlementBalance(name, currency, `-${deposit}.0000`)
     accounts = await ParticipantService.getAccounts(name, { currency })
     const settlementAccountResponse = accounts
       .filter((account: any) => account.ledgerAccountType === 'SETTLEMENT')[0]
@@ -171,6 +170,45 @@ export const getPositionAccount = async (name: string, currency: string) => {
 
   assert(account, `No position account found for name: ${name} + currency: ${currency}.`)
   return account;
+}
+
+/**
+ * Helper to get Settlement account.
+ */
+export const getSettlementAccount = async (name: string, currency: string) => {
+  const account = (await ParticipantService.getAccounts(name, { currency }))
+    .find(account => account.ledgerAccountType === 'SETTLEMENT')
+
+  assert(account, `No settlement account found for name: ${name} + currency: ${currency}.`)
+  return account;
+}
+
+/**
+ * Helper to wait until the balance of a Settlement account is `value`.
+ *
+ * A funds-in or funds-out changes the balance when the admin handler has processed its message, which
+ * is some time after the harness has consumed the same message. How long depends on the machine, so
+ * wait for the balance instead of sleeping.
+ */
+export const waitForSettlementBalance = async (
+  name: string,
+  currency: string,
+  value: string,
+  timeoutMs: number = 10_000
+): Promise<void> => {
+  const start = performance.now()
+  const poll = async (): Promise<void> => {
+    const account = await getSettlementAccount(name, currency)
+    if (account.value === value) {
+      return
+    }
+    if (performance.now() - start >= timeoutMs) {
+      throw new Error(`Timed out after ${timeoutMs}ms waiting for the ${currency} settlement balance of ${name} to be ${value}. It is ${account.value}.`)
+    }
+    await sleepSeconds(0.02)
+    return poll()
+  }
+  return poll()
 }
 
 /**
@@ -223,13 +261,22 @@ export interface PaymentOptions {
   payerFsp: string,
   payeeFsp: string,
   transferId: string,
+
+  /**
+   * The commitRequestId of the linked PaymentFx.
+   */
+  linkedCommitRequestId?: string
   amountComplex: {
     amount: string,
     currency: string,
   }
   date: Date,
   expirySeconds: number,
-  fx: boolean
+  fx: boolean,
+  /** The proxy that forwards the payer's prepare, when the payer is in another scheme. */
+  payerProxy?: string
+  /** The proxy that forwards the payee's callbacks, when the payee is in another scheme. */
+  payeeProxy?: string
 }
 
 export class Payment {
@@ -240,9 +287,8 @@ export class Payment {
   }
 
   public async prepare(): Promise<this> {
-    const mark = this.options.harness.redpandaMark()
     this.options.transferHandler.prepare(null, this.buildMessagePrepare())
-    await this.options.harness.redpandaDrain(mark, 2)
+    await this.options.harness.drainMessages(2, this.options.transferId)
 
     return this
   }
@@ -260,7 +306,8 @@ export class Payment {
         currency: this.options.amountComplex.currency,
       },
       date: this.options.date,
-      expirySeconds: this.options.expirySeconds
+      expirySeconds: this.options.expirySeconds,
+      payerProxy: this.options.payerProxy
     }
     const postTransfer = buildMojaloopPostTransfer(params)
     const messageKafka = buildMessagePrepare(this.options.harness, postTransfer)
@@ -282,7 +329,8 @@ export class Payment {
       },
       date: this.options.date,
       expirySeconds: this.options.expirySeconds,
-      transferState: state
+      transferState: state,
+      payeeProxy: this.options.payeeProxy
     }
     const putTransfer = buildMojaloopPutTransfer(params)
     const messageKafka = buildMessageFulfil(
@@ -297,6 +345,7 @@ export class Payment {
       payerFsp: this.options.payerFsp,
       payeeFsp: this.options.payeeFsp,
       date: this.options.date,
+      payeeProxy: this.options.payeeProxy
     })
     const messageKafka = buildMessageAbort(
       this.options.harness, putTransfer, this.options.transferId
@@ -306,16 +355,19 @@ export class Payment {
   }
 
   public async fulfil(state: 'COMMITTED' | 'RESERVED' = 'COMMITTED'): Promise<this> {
-    const mark = this.options.harness.redpandaMark()
     await this.options.transferHandler.fulfil(null, this.buildMessageFulfil(state))
     if (this.options.fx) {
-      // If this is a properly build fx transfer, we want to consume 4 messages.
-      await this.options.harness.redpandaDrain(mark, 4)
+      // Fulfiling an FX produces 3 messages for the transferId:
+      // 1. position-batch (1st position change)
+      // 2. position-batch (2nd position change / followup for FXP-payee obligation)
+      // 3. notification-event (final commit notification)
+      await this.options.harness.drainMessages(3, this.options.transferId)
+      assert(this.options.linkedCommitRequestId)
+      await this.options.harness.drainMessages(1, this.options.linkedCommitRequestId)
       return this
     }
 
-    await this.options.harness.redpandaDrain(mark, 2)
-
+    await this.options.harness.drainMessages(2, this.options.transferId)
     return this
   }
 
@@ -327,11 +379,23 @@ export class Payment {
   }
 
   public async abort(): Promise<this> {
-    const mark = this.options.harness.redpandaMark()
     await this.options.transferHandler.fulfil(null, this.buildMessageAbort())
-    await this.options.harness.redpandaDrain(mark, 2)
+    await this.options.harness.drainMessages(2, this.options.transferId)
 
     return this
+  }
+
+  getOptions() {
+    return {
+      payerFsp: this.options.payerFsp,
+      payeeFsp: this.options.payeeFsp,
+      transferId: this.options.transferId,
+      linkedCommitRequestId: this.options.linkedCommitRequestId,
+      amountComplex: this.options.amountComplex,
+      date: this.options.date,
+      expirySeconds: this.options.expirySeconds,
+      fx: this.options.fx,
+    }
   }
 }
 
@@ -348,6 +412,9 @@ export class PaymentBuilder {
   private _date: Date = new Date();
   private expirySeconds: number = 30;
   private _fx: boolean = false
+  private _payerProxy?: string
+  private _payeeProxy?: string
+  private _linkedCommitRequestId: string | undefined = undefined
   private amountComplex: {
     amount: string,
     currency: string
@@ -388,8 +455,29 @@ export class PaymentBuilder {
     return this;
   }
 
-  fx(fx: boolean = true): this {
-    this._fx = fx
+  fx(linkedCommitRequestId: string): this {
+    this._fx = true
+    this._linkedCommitRequestId = linkedCommitRequestId
+
+    return this
+  }
+
+  /**
+   * The payer is in another scheme, and its prepare is forwarded by this proxy, which sets
+   * `fspiop-proxy` on it, as the inter-scheme proxy adapter does.
+   */
+  payerProxy(proxyId: string): this {
+    this._payerProxy = proxyId
+
+    return this
+  }
+
+  /**
+   * The payee is in another scheme, and its callbacks are forwarded by this proxy, which sets
+   * `fspiop-proxy` on them, as the inter-scheme proxy adapter does.
+   */
+  payeeProxy(proxyId: string): this {
+    this._payeeProxy = proxyId
 
     return this
   }
@@ -417,6 +505,9 @@ export class PaymentBuilder {
       date: this._date,
       expirySeconds: this.expirySeconds,
       fx: this._fx,
+      payerProxy: this._payerProxy,
+      payeeProxy: this._payeeProxy,
+      linkedCommitRequestId: this._linkedCommitRequestId,
     }
 
     return new Payment(options)
@@ -437,16 +528,19 @@ export interface ForexOptions {
   sourceAmountComplex: { amount: string, currency: string }
   targetAmountComplex: { amount: string, currency: string }
   date: Date,
-  expirySeconds: number
+  expirySeconds: number,
+  /** The proxy that forwards the initiating FSP's prepare, when the initiating FSP is in another scheme. */
+  initiatingProxy?: string
+  /** The proxy that forwards the FXP's callbacks, when the FXP is in another scheme. */
+  counterPartyProxy?: string
 }
 
 export class Forex {
   public constructor(private options: ForexOptions) { }
 
   public async prepare(): Promise<this> {
-    const mark = this.options.harness.redpandaMark()
     await this.options.transferHandler.prepare(null, this.buildMessagePrepare())
-    await this.options.harness.redpandaDrain(mark, 2)
+    await this.options.harness.drainMessages(2, this.options.commitRequestId)
 
     return this
   }
@@ -473,6 +567,7 @@ export class Forex {
       condition: '8x04dj-RKEtfjStajaKXKJ5eL1mWm9iG2ltEKvEDOHc',
       date: this.options.date,
       expirySeconds: this.options.expirySeconds,
+      initiatingProxy: this.options.initiatingProxy,
     }
 
     const messageApi = buildMojaloopPostFxTransfer(params)
@@ -484,9 +579,8 @@ export class Forex {
   }
 
   public async fulfil(): Promise<this> {
-    const mark = this.options.harness.redpandaMark()
     await this.options.transferHandler.fulfil(null, this.buildMessageFulfil())
-    await this.options.harness.redpandaDrain(mark, 2)
+    await this.options.harness.drainMessages(2, this.options.commitRequestId)
 
     return this
   }
@@ -499,7 +593,8 @@ export class Forex {
       date: this.options.date,
       expirySeconds: this.options.expirySeconds,
       completedTimestamp: new Date(),
-      conversionState: "RESERVED"
+      conversionState: "RESERVED",
+      counterPartyProxy: this.options.counterPartyProxy
     }
 
     const messageApi = buildMojaloopPutFxTransfer(params)
@@ -524,13 +619,13 @@ export class Forex {
       initiatingFsp: this.options.initiatingFsp,
       counterPartyFsp: this.options.counterPartyFsp,
       date: this.options.date,
+      counterPartyProxy: this.options.counterPartyProxy
     })
     const messageKafka = buildMessageAbortFx(
       this.options.harness, putTransfer, this.options.commitRequestId,
     )
-    const mark = this.options.harness.redpandaMark()
     await this.options.transferHandler.fulfil(null, messageKafka)
-    await this.options.harness.redpandaDrain(mark, 2)
+    await this.options.harness.drainMessages(2, this.options.commitRequestId)
 
     return this
   }
@@ -616,6 +711,28 @@ export class ForexBuilder {
     return this;
   }
 
+  /**
+   * The initiating FSP is in another scheme, and its prepare is forwarded by this proxy, which sets
+   * `fspiop-proxy` on it, as the inter-scheme proxy adapter does.
+   */
+  initiatingProxy(proxyId: string): this {
+    assert(proxyId)
+    this._initiatingProxy = proxyId
+
+    return this
+  }
+
+  /**
+   * The FXP is in another scheme, and its callbacks are forwarded by this proxy, which sets
+   * `fspiop-proxy` on them, as the inter-scheme proxy adapter does.
+   */
+  counterPartyProxy(proxyId: string): this {
+    assert(proxyId)
+    this._counterPartyProxy = proxyId
+
+    return this
+  }
+
   private _commitRequestId!: string
   private _determiningTransferId!: string
   private _initiatingFsp!: string
@@ -631,6 +748,8 @@ export class ForexBuilder {
   } = { amount: '100.00', currency: 'USD' }
   private _date: Date = new Date();
   private _expirySeconds: number = 30
+  private _initiatingProxy?: string
+  private _counterPartyProxy?: string
 
   build(): Forex {
     assert(this.harness, 'harness is undefined, did you forget `.deps()`?')
@@ -650,6 +769,8 @@ export class ForexBuilder {
       targetAmountComplex: this._targetAmountComplex,
       date: this._date,
       expirySeconds: this._expirySeconds,
+      initiatingProxy: this._initiatingProxy,
+      counterPartyProxy: this._counterPartyProxy,
     }
 
     return new Forex(options)
@@ -665,7 +786,9 @@ export interface PostTransferBuilderParams {
     currency: string,
   }
   date: Date,
-  expirySeconds: number
+  expirySeconds: number,
+  /** Set as `fspiop-proxy` when the payer's prepare is forwarded by a proxy. */
+  payerProxy?: string
 }
 
 export interface PostFxTransferBuilderParams {
@@ -708,6 +831,8 @@ export interface PostFxTransferBuilderParams {
   condition: string
   date: Date
   expirySeconds: number
+  /** Set as `fspiop-proxy` when the initiating FSP's prepare is forwarded by a proxy. */
+  initiatingProxy?: string
 }
 
 export interface MockQuoteILPResponse {
@@ -739,7 +864,9 @@ export interface PutTransferBuilderParams {
     amount: string,
     currency: string,
   }
-  expirySeconds: number
+  expirySeconds: number,
+  /** Set as `fspiop-proxy` when the payee's callback is forwarded by a proxy. */
+  payeeProxy?: string
 }
 
 export interface PutFxTransferBuilderParams {
@@ -773,12 +900,17 @@ export interface PutFxTransferBuilderParams {
    * The current status of the conversion request.
    */
   conversionState: 'RECEIVED' | 'RESERVED' | 'COMMITTED' | 'ABORTED',
+
+  /** Set as `fspiop-proxy` when the FXP's callback is forwarded by a proxy. */
+  counterPartyProxy?: string
 }
 
 export interface AbortTransferBuilderParams {
   payerFsp: string,
   payeeFsp: string,
   date: Date,
+  /** Set as `fspiop-proxy` when the payee's callback is forwarded by a proxy. */
+  payeeProxy?: string
 }
 
 export interface AbortFxTransferBuilderParams {
@@ -793,7 +925,13 @@ export interface AbortFxTransferBuilderParams {
   counterPartyFsp: string,
 
   date: Date,
+
+  /** Set as `fspiop-proxy` when the FXP's callback is forwarded by a proxy. */
+  counterPartyProxy?: string
 }
+
+/** The `fspiop-proxy` header a proxy adds to the callbacks it forwards, if any. */
+const proxyHeader = (proxyId?: string): Record<string, string> => proxyId ? { 'fspiop-proxy': proxyId } : {}
 
 export type QuoteIlpResponse = {
   fulfilment: string;
@@ -856,6 +994,7 @@ export function buildMojaloopPostTransfer(params: PostTransferBuilderParams): Tr
     Date: dateStr,
     'fspiop-source': params.payerFsp,
     'fspiop-destination': params.payeeFsp,
+    ...proxyHeader(params.payerProxy),
     // not sure if we need this one
     Host: 'ml-api-adapter.local',
   }
@@ -904,6 +1043,7 @@ export function buildMojaloopPostFxTransfer(params: PostFxTransferBuilderParams)
     Date: dateStr,
     'fspiop-source': params.initiatingFsp,
     'fspiop-destination': params.counterPartyFsp,
+    ...proxyHeader(params.initiatingProxy),
     Host: 'ml-api-adapter.local',
   }
 
@@ -940,6 +1080,7 @@ export function buildMojaloopPutTransfer(params: PutTransferBuilderParams): Tran
     date: params.date.toUTCString(),
     'fspiop-destination': params.payerFsp,
     'fspiop-source': params.payeeFsp,
+    ...proxyHeader(params.payeeProxy),
   }
 
   const mockQuoteResponse: MockQuoteILPResponse = {
@@ -978,6 +1119,7 @@ export function buildMojaloopPutFxTransfer(params: PutFxTransferBuilderParams): 
     date: params.date.toUTCString(),
     'fspiop-destination': params.initiatingFsp,
     'fspiop-source': params.counterPartyFsp,
+    ...proxyHeader(params.counterPartyProxy),
   }
 
   const payload = {
@@ -999,6 +1141,7 @@ export function buildMojaloopAbortTransfer(params: AbortTransferBuilderParams): 
     date: params.date.toUTCString(),
     'fspiop-destination': params.payerFsp,
     'fspiop-source': params.payeeFsp,
+    ...proxyHeader(params.payeeProxy),
   }
   const payload = {
     // Ref: https://docs.mojaloop.io/api/fspiop/v1.1/api-definition.html#payee-errors-5-xxx
@@ -1021,6 +1164,7 @@ export function buildMojaloopAbortFxTransfer(params: AbortFxTransferBuilderParam
     date: params.date.toUTCString(),
     'fspiop-destination': params.initiatingFsp,
     'fspiop-source': params.counterPartyFsp,
+    ...proxyHeader(params.counterPartyProxy),
   }
 
   const payload = {

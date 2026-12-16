@@ -51,11 +51,13 @@ const { createFSPIOPError, reformatFSPIOPError } = ErrorHandler.Factory
 const { fspId } = Config.INSTRUMENTATION_METRICS_LABELS
 
 const rethrow = require('../../shared/rethrow')
+const { getPositionTopic } = require('../../shared/positionTopic')
 const consumerCommit = true
 const fromSwitch = true
 const proxyEnabled = Config.PROXY_CACHE_CONFIG.enabled
 
-const proceedForwardErrorMessage = async ({ fspiopError, isFx, params }) => {
+const proceedForwardErrorMessage = async ({ fspiopError, isFx, params, ID }) => {
+  params.message.value.content.uriParams = { id: ID }
   const eventDetail = {
     functionality: Type.NOTIFICATION,
     action: isFx ? Action.FX_FORWARDED : Action.FORWARDED
@@ -81,7 +83,7 @@ const forwardPrepare = async ({ isFx, params, ID }) => {
       //            notify the payerFsp and proxy of the error.
       //            As long as the `to` and `from` message values are the fsp and fxp,
       //            and the action is `fx-forwarded`, the ml-api-adapter will notify both.
-      await proceedForwardErrorMessage({ fspiopError, isFx, params })
+      await proceedForwardErrorMessage({ fspiopError, isFx, params, ID })
       return true
     }
 
@@ -95,7 +97,7 @@ const forwardPrepare = async ({ isFx, params, ID }) => {
       //            notify the payerFsp and proxy of the error.
       //            As long as the `to` and `from` message values are the fsp and fxp,
       //            and the action is `fx-forwarded`, the ml-api-adapter will notify both.
-      await proceedForwardErrorMessage({ fspiopError, isFx, params })
+      await proceedForwardErrorMessage({ fspiopError, isFx, params, ID })
     }
   } else {
     const transfer = await TransferService.getById(ID)
@@ -108,7 +110,7 @@ const forwardPrepare = async ({ isFx, params, ID }) => {
       //            notify the payerFsp and proxy of the error.
       //            As long as the `to` and `from` message values are the payer and payee,
       //            and the action is `forwarded`, the ml-api-adapter will notify both.
-      await proceedForwardErrorMessage({ fspiopError, isFx, params })
+      await proceedForwardErrorMessage({ fspiopError, isFx, params, ID })
       return true
     }
 
@@ -122,7 +124,7 @@ const forwardPrepare = async ({ isFx, params, ID }) => {
       //            notify the payerFsp and proxy of the error.
       //            As long as the `to` and `from` message values are the payer and payee,
       //            and the action is `forwarded`, the ml-api-adapter will notify both.
-      await proceedForwardErrorMessage({ fspiopError, isFx, params })
+      await proceedForwardErrorMessage({ fspiopError, isFx, params, ID })
     }
   }
 
@@ -254,6 +256,7 @@ const processDuplication = async ({
   }
 
   if (error) {
+    params.message.value.content.uriParams = { id: ID }
     await Kafka.proceed(Config.KAFKA_CONFIG, params, {
       consumerCommit,
       fspiopError: error.toApiErrorObject(Config.ERROR_HANDLING),
@@ -402,16 +405,8 @@ const sendPositionPrepareMessage = async ({
     ...params.message.value.content.context,
     cyrilResult
   }
-  // We route fx-prepare, bulk-prepare and prepare messages differently based on the topic configured for it.
-  // Note: The batch handler does not currently support bulk-prepare messages, only prepare messages are supported.
-  // And non batch processing is not supported for fx-prepare messages.
-  // Therefore, it is necessary to check the action to determine the topic to route to.
-  let topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.PREPARE
-  if (action === Action.BULK_PREPARE) {
-    topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.BULK_PREPARE
-  } else if (action === Action.FX_PREPARE) {
-    topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.FX_PREPARE
-  }
+  // prepare, fx-prepare and bulk-prepare all go to the batch position handler
+  const topicNameOverride = getPositionTopic()
   await Kafka.proceed(Config.KAFKA_CONFIG, params, {
     consumerCommit,
     eventDetail,

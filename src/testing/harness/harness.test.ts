@@ -5,7 +5,7 @@ const harness = Harness.getInstance()
 
 /**
  * Use this test to verify that the harness is working as expected.
- * node --test --require ts-node/register src/testing/harness.test.ts
+ * node --test --require ts-node/register src/testing/harness/harness.test.ts
  */
 describe('harness smoke test', () => {
   it('up() and down()', async () => {

@@ -25,7 +25,7 @@
  ******/
 
 import { after, before, describe, it } from "node:test"
-import Harness from '../../testing/harness'
+import Harness from '../../testing/harness/harness'
 import { Snapshot } from "../../testing/snapshot"
 import * as ApiHelpers from '../../testing/api-helpers'
 import assert from "node:assert"
@@ -226,6 +226,8 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000001')
       .determiningTransferId('3000001')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
+      .counterPartyProxy('dfsp_b_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .build()
@@ -234,9 +236,11 @@ describe('handlers/prepare', () => {
     const payment = ApiHelpers.buildPayment()
       .deps(harness, TransferHandler)
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .payerProxy('dfsp_a_proxy')
+      .payeeProxy('dfsp_b_proxy')
       .transferId('3000001')
       .amount('1.00', 'USD')
-      .fx()
+      .fx('2000001')
       .build()
 
     await payment.prepare()
@@ -270,6 +274,7 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000002')
       .determiningTransferId('3000002')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .build()
@@ -277,9 +282,8 @@ describe('handlers/prepare', () => {
     await forex.prepare()
 
     // Manually prepare again.
-    const mark = harness.redpandaMark()
     await PrepareHandler.prepare(null, forex.buildMessagePrepare())
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, '2000002')
 
     const lastTopics = harness.spoolLastTopic(3)
     Snapshot.from(`[
@@ -295,6 +299,8 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000003')
       .determiningTransferId('3000003')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
+      .counterPartyProxy('dfsp_b_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .build()
@@ -302,10 +308,8 @@ describe('handlers/prepare', () => {
     await forex.prepareAndFulfil()
 
     // Now send the first message again.
-    // await forex.prepare()
-    const mark = harness.redpandaMark()
     await PrepareHandler.prepare(null, forex.buildMessagePrepare())
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, '2000003')
 
     const lastTopics = harness.spoolLastTopic(1)
     Snapshot.from(`[
@@ -325,6 +329,8 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000004')
       .determiningTransferId('3000004')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
+      .counterPartyProxy('dfsp_b_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .build()
@@ -335,16 +341,17 @@ describe('handlers/prepare', () => {
     await ApiHelpers.buildPayment()
       .deps(harness, TransferHandler)
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .payerProxy('dfsp_a_proxy')
+      .payeeProxy('dfsp_b_proxy')
       .transferId('3000004')
       .amount('1.00', 'USD')
-      .fx()
+      .fx('2000004')
       .build()
       .prepareAndFulfil()
 
     // Now send the first message again.
-    const mark = harness.redpandaMark()
     await PrepareHandler.prepare(null, forex.buildMessagePrepare())
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, '2000004')
 
     const lastTopics = harness.spoolLastTopic(1)
     Snapshot.from(`[
@@ -364,6 +371,8 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000005')
       .determiningTransferId('3000005')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
+      .counterPartyProxy('dfsp_b_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .build()
@@ -372,9 +381,8 @@ describe('handlers/prepare', () => {
     await forex.abort()
 
     // Now send the first message again.
-    const mark = harness.redpandaMark()
     await PrepareHandler.prepare(null, forex.buildMessagePrepare())
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, '2000005')
 
     const lastTopics = harness.spoolLastTopic(1)
     Snapshot.from(`[
@@ -444,9 +452,8 @@ describe('handlers/prepare', () => {
     await sleepSeconds(10)
     // We don't run the timeout handler in these tests, but instead just call timeout()
     // directly. This makes the tests more predictable and deterministic.
-    const mark = harness.redpandaMark()
     await TimeoutHandler.timeout()
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, transferId)
     const [positionPayerC] = await ApiHelpers.getPositions('dfsp_a', 'dfsp_b', 'BWP')
     assertPositionDiff('payer', positionPayerB, positionPayerC, {
       pending: 0,
@@ -547,9 +554,8 @@ describe('handlers/prepare', () => {
       transferId: transferId,
       proxyId: 'dfsp_a_proxy'
     })
-    let mark = harness.redpandaMark();
     await PrepareHandler.prepare(null, forwardedMsg)
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, transferId)
 
     const lastPayload = harness.spoolLastPayload(1)
     Snapshot.from(`[
@@ -586,9 +592,8 @@ describe('handlers/prepare', () => {
     assert.equal(transferBefore.transferState, 'RESERVED')
     await sleepSeconds(10)
 
-    let mark = harness.redpandaMark()
     await TimeoutHandler.timeout()
-    await harness.redpandaDrain(mark, 2)
+    await harness.drainMessages(2, transferId)
 
     const transferExpired = await TransferFacade.getById(transferId)
     assert.equal(transferExpired.transferState, 'EXPIRED_RESERVED')
@@ -597,9 +602,8 @@ describe('handlers/prepare', () => {
       transferId: transferId,
       proxyId: 'dfsp_a_proxy'
     })
-    mark = harness.redpandaMark()
     await PrepareHandler.prepare(null, forwardedMsg)
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, transferId)
 
     Snapshot.from(`[
       {
@@ -644,9 +648,8 @@ describe('handlers/prepare', () => {
 
     // Time out to trigger notification.
     await sleepSeconds(10)
-    const mark = harness.redpandaMark()
     const resultTimeout = await TimeoutHandler.timeout()
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, transferId)
     
     assert(resultTimeout)
     // Annoyingly the timeout handler still includes aborted transfers in timeouts.
@@ -692,6 +695,7 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000010')
       .determiningTransferId('3000010')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .build()
@@ -716,6 +720,7 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000011')
       .determiningTransferId('3000011')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .expiry(5)
@@ -732,9 +737,10 @@ describe('handlers/prepare', () => {
 
     // Now time it out - no message should be produced.
     await sleepSeconds(10)
-    const mark = harness.redpandaMark()
-    await TimeoutHandler.timeout()
-    await harness.redpandaDrain(mark, 0)
+    const resultTimeout = await TimeoutHandler.timeout()
+    assert(resultTimeout)
+    assert(resultTimeout.fxTransferForwardedList.length === 0)
+    assert(resultTimeout.fxTransferTimeoutList.length === 0)
 
     // Check the result.
     transfer = await FxTransferService.getByIdLight('2000011')
@@ -765,9 +771,9 @@ describe('handlers/prepare', () => {
 
   //   // Now time it out - no message should be produced.
   //   await sleepSeconds(10)
-  //   const mark = harness.redpandaMark()
   //   await TimeoutHandler.timeout()
-  //   await harness.redpandaDrain(mark, 0)
+  //   await harness.drainMessages(1, '2000012')
+
 
   //   // Check the result.
   //   transfer = await FxTransferService.getByIdLight('2000012')
@@ -780,6 +786,8 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000012')
       .determiningTransferId('3000012')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
+      .counterPartyProxy('dfsp_b_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .expiry(5)
@@ -806,6 +814,8 @@ describe('handlers/prepare', () => {
       .commitRequestId('2000013')
       .determiningTransferId('3000013')
       .parties('external_dfsp_a', 'external_dfsp_b')
+      .initiatingProxy('dfsp_a_proxy')
+      .counterPartyProxy('dfsp_b_proxy')
       .amountSource('100.00', 'BWP')
       .amountTarget('1.00', 'USD')
       .expiry(5)
@@ -832,9 +842,8 @@ describe('handlers/prepare', () => {
       commitRequestId: '2000014',
       proxyId: 'dfsp_a_proxy'
     })
-    const mark = harness.redpandaMark()
     await PrepareHandler.prepare(null, forwardedMsg)
-    await harness.redpandaDrain(mark, 1)
+    await harness.drainMessages(1, '2000014')
 
     Snapshot.from(`[
       {
@@ -879,10 +888,9 @@ describe('handlers/prepare', () => {
   //     .where({ tableName: 'fxTransferStateChange', segmentType: 'timeout' })
   //     .update({ value: 0 })
 
-  //   const mark = harness.redpandaMark()
   //   // For some reason, timeout isn't producing any messages.
   //   const timeoutResult = await TimeoutHandler.timeout()
-  //   await harness.redpandaDrain(mark, 1)
+  //   await harness.drainMessages(1, '2000015')
 
   //   let fxTransfer = await FxTransferService.getByIdLight('2000015')
   //   assert.equal(fxTransfer.fxTransferState, 'EXPIRED_RESERVED')
@@ -931,6 +939,7 @@ describe('handlers/prepare', () => {
         .commitRequestId('2000018')
         .determiningTransferId('3000018')
         .parties('dfsp_a', externalFxp)
+        .counterPartyProxy('dfsp_a_proxy')
         .amountSource('100.00', 'BWP')
         .amountTarget('10.00', 'USD')
         .build()
@@ -942,13 +951,14 @@ describe('handlers/prepare', () => {
         posted: 100
       })
 
-      // Send the transfer through.
+      // Send the transfer through. The payer that requested the conversion sends it; the FXP that
+      // owes the payee and the payee are both behind Proxy AR.
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
-        .parties(externalFxp, externalPayee)
+        .parties('dfsp_a', externalPayee)
         .transferId('3000018')
         .amount('10.00', 'USD')
-        .fx()
+        .fx('2000018')
         .build()
       await payment.prepare()
 
@@ -973,6 +983,7 @@ describe('handlers/prepare', () => {
         .commitRequestId('2000019')
         .determiningTransferId('3000019')
         .parties(externalPayer, 'dfsp_b')
+        .initiatingProxy('dfsp_a_proxy')
         .amountSource('100.00', 'BWP')
         .amountTarget('10.00', 'USD')
         .build()
@@ -998,6 +1009,7 @@ describe('handlers/prepare', () => {
         .commitRequestId('2000020')
         .determiningTransferId('3000020')
         .parties(externalPayer, 'fxp_a')
+        .initiatingProxy('dfsp_a_proxy')
         .amountSource('100.00', 'BWP')
         .amountTarget('10.00', 'USD')
         .build()
@@ -1007,9 +1019,10 @@ describe('handlers/prepare', () => {
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
         .parties(externalPayer, externalPayee)
+        .payerProxy('dfsp_a_proxy')
         .transferId('3000020')
         .amount('10.00', 'USD')
-        .fx()
+        .fx('2000020')
         .build()
 
       await payment.prepare()
@@ -1032,6 +1045,7 @@ describe('handlers/prepare', () => {
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
         .parties(externalPayer, 'dfsp_b')
+        .payerProxy('dfsp_a_proxy')
         .transferId('3000021')
         .amount('93.00', 'BWP')
         .build()
@@ -1058,6 +1072,7 @@ describe('handlers/prepare', () => {
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
         .parties(externalPayer, 'dfsp_a')
+        .payerProxy('dfsp_b_proxy')
         .transferId('3000022')
         .amount('38.92', 'BWP')
         .build()
@@ -1095,6 +1110,8 @@ describe('handlers/prepare', () => {
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
         .parties(externalPayer, externalPayee)
+        .payerProxy('dfsp_a_proxy')
+        .payeeProxy('dfsp_b_proxy')
         .transferId('3000023')
         .amount('12.05', 'BWP')
         .build()
@@ -1130,6 +1147,7 @@ describe('handlers/prepare', () => {
         .commitRequestId('2000030')
         .determiningTransferId('3000030')
         .parties(externalPayer, 'fxp_a')
+        .initiatingProxy('dfsp_a_proxy')
         .amountSource('100.00', 'BWP')
         .amountTarget('10.00', 'USD')
         .build()
@@ -1152,7 +1170,7 @@ describe('handlers/prepare', () => {
 
   it(
     `Scheme R: PUT /fxTransfer call I.e. From: FXP → To: Proxy AR
-      with wrong headers - ABORT VALIDATION`,
+      with wrong headers - rejected to the sender, fxTransfer not aborted`,
     async () => {
       const externalPayer = 'external_payer_scheme_r'
       await proxyCache.getCache().addDfspIdToProxyMapping(externalPayer, 'dfsp_a_proxy')
@@ -1163,6 +1181,7 @@ describe('handlers/prepare', () => {
         .commitRequestId('2000121')
         .determiningTransferId('3000121')
         .parties(externalPayer, 'fxp_a')
+        .initiatingProxy('dfsp_a_proxy')
         .amountSource('100.00', 'BWP')
         .amountTarget('10.00', 'USD')
         .build()
@@ -1177,17 +1196,21 @@ describe('handlers/prepare', () => {
       // Manually fulfil with bad headers.
       const messageFulfil = forex.buildMessageFulfil()
       messageFulfil.value.content.headers['fspiop-source'] = 'wrongfsp'
-      const mark = harness.redpandaMark()
       await TransferHandler.fulfil(null, messageFulfil)
-      await harness.redpandaDrain(mark, 2) // maybe 1?
+      await harness.drainMessages(1, '2000121')
 
+      // A DFSP may not change another DFSP's fxTransfer: only the error is sent (no position message),
+      // and the fxTransfer is not aborted.
+      const [error] = harness.spoolLast(1)
+      assert.equal(error.topic, 'topic-notification-event')
+      assert.equal(error.valueParsed.content.payload.errorInformation.errorCode, '3100')
       const fxTransfer = await FxTransferService.getByIdLight('2000121')
-      assert.equal(fxTransfer.fxTransferState, 'ABORTED_ERROR')
+      assert.equal(fxTransfer.fxTransferState, 'RESERVED')
 
-      // Position is reverted.
-      const positionProxyAfterAbort = await ApiHelpers.getPositionAccount('dfsp_a_proxy', 'BWP')
-      assertPositionDiff('payer', positionProxyPre, positionProxyAfterAbort, {
-        posted: 0
+      // The reservation is kept.
+      const positionProxyAfterReject = await ApiHelpers.getPositionAccount('dfsp_a_proxy', 'BWP')
+      assertPositionDiff('payer', positionProxyPre, positionProxyAfterReject, {
+        posted: 100
       })
     })
 
@@ -1211,6 +1234,7 @@ describe('handlers/prepare', () => {
         .commitRequestId('2000022')
         .determiningTransferId('3000222')
         .parties(externalPayer, 'fxp_a')
+        .initiatingProxy('dfsp_a_proxy')
         .amountSource('100.00', 'BWP')
         .amountTarget('10.00', 'USD')
         .build()
@@ -1220,9 +1244,11 @@ describe('handlers/prepare', () => {
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
         .parties(externalPayer, externalPayee)
+        .payerProxy('dfsp_a_proxy')
+        .payeeProxy('dfsp_b_proxy')
         .transferId('3000222')
         .amount('10.00', 'USD')
-        .fx()
+        .fx('2000022')
         .build()
       await payment.prepareAndFulfil()
 
@@ -1257,6 +1283,7 @@ describe('handlers/prepare', () => {
         .commitRequestId('2000033')
         .determiningTransferId('3000033')
         .parties('dfsp_a', externalFxp)
+        .counterPartyProxy('dfsp_a_proxy')
         .amountSource('100.00', 'BWP')
         .amountTarget('10.00', 'USD')
         .build()
@@ -1270,9 +1297,10 @@ describe('handlers/prepare', () => {
       const payment = ApiHelpers.buildPayment()
         .deps(harness, TransferHandler)
         .parties('dfsp_a', externalPayee)
+        .payeeProxy('dfsp_a_proxy')
         .transferId('3000033')
         .amount('10.00', 'USD')
-        .fx()
+        .fx('2000033')
         .build()
       await payment.prepareAndFulfil()
 

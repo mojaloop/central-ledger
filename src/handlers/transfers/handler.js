@@ -67,6 +67,7 @@ const TransferEventAction = Enum.Events.Event.Action
 const decodePayload = Util.StreamingProtocol.decodePayload
 
 const rethrow = require('../../shared/rethrow')
+const { getPositionTopic } = require('../../shared/positionTopic')
 const externalParticipantCached = require('../../models/participant/externalParticipantCached')
 const consumerCommit = true
 const fromSwitch = true
@@ -203,17 +204,24 @@ const processFulfilMessage = async (message, functionality, span) => {
 
   // Lets validate FSPIOP Source & Destination Headers
   // We only check headers for specific actions that need checking (i.e. bulk should not be checked since it's already done elsewhere)
-  // In interscheme scenario, we store proxy fsp id in transferParticipant table and hence we can't compare that data with fspiop headers in fulfil
+  // In interscheme scenario, we store proxy fsp id in transferParticipant table, so for a proxied payee we compare it with FSPIOP-Proxy, not FSPIOP-Source
 
   if (validActionsForRouteValidations.includes(action)) {
-    // Ensure payerFsp and payeeFsp are not proxies and if they are, skip validating headers
+    const source = headers[Enum.Http.Headers.FSPIOP.SOURCE]
+    const destination = headers[Enum.Http.Headers.FSPIOP.DESTINATION]
+    // A payee in another scheme sends its callback through its proxy, which sets FSPIOP-Proxy to its own id
+    // (ml-api-adapter checks it against the authenticated caller). The transfer stores the proxy as the payee,
+    // so check FSPIOP-Proxy instead of FSPIOP-Source.
+    const isPayeeMismatch = transfer.payeeIsProxy
+      ? headers[Enum.Http.Headers.FSPIOP.PROXY]?.toLowerCase() !== transfer.payeeFsp.toLowerCase()
+      : !!source && source.toLowerCase() !== transfer.payeeFsp.toLowerCase()
+    // The destination is not checked when the payer is in another scheme.
+    const isPayerMismatch = !transfer.payerIsProxy && !!destination && destination.toLowerCase() !== transfer.payerFsp.toLowerCase()
+
     /**
      * If fulfilment request is coming from a source not matching transfer payee fsp or destination not matching transfer payer fsp,
      */
-    if (
-      (headers[Enum.Http.Headers.FSPIOP.SOURCE] && !transfer.payeeIsProxy && (headers[Enum.Http.Headers.FSPIOP.SOURCE].toLowerCase() !== transfer.payeeFsp.toLowerCase())) ||
-      (headers[Enum.Http.Headers.FSPIOP.DESTINATION] && !transfer.payerIsProxy && (headers[Enum.Http.Headers.FSPIOP.DESTINATION].toLowerCase() !== transfer.payerFsp.toLowerCase()))
-    ) {
+    if (isPayeeMismatch || isPayerMismatch) {
       /**
        * If fulfilment request is coming from a source not matching transfer payee fsp or destination not matching transfer payer fsp,
        */
@@ -223,73 +231,39 @@ const processFulfilMessage = async (message, functionality, span) => {
       let fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, 'FSP does not match one of the fsp-id\'s associated with a transfer on the Fulfil callback response')
 
       // Lets make the error specific if the PayeeFSP IDs do not match
-      if (!transfer.payeeIsProxy && (headers[Enum.Http.Headers.FSPIOP.SOURCE].toLowerCase() !== transfer.payeeFsp.toLowerCase())) {
-        fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, `${Enum.Http.Headers.FSPIOP.SOURCE} does not match payee fsp on the Fulfil callback response`)
+      if (isPayeeMismatch) {
+        fspiopError = transfer.payeeIsProxy
+          ? ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, `${Enum.Http.Headers.FSPIOP.PROXY} does not match payee proxy on the Fulfil callback response`)
+          : ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, `${Enum.Http.Headers.FSPIOP.SOURCE} does not match payee fsp on the Fulfil callback response`)
       }
 
       // Lets make the error specific if the PayerFSP IDs do not match
-      if (!transfer.payerIsProxy && (headers[Enum.Http.Headers.FSPIOP.DESTINATION].toLowerCase() !== transfer.payerFsp.toLowerCase())) {
+      if (isPayerMismatch) {
         fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, `${Enum.Http.Headers.FSPIOP.DESTINATION} does not match payer fsp on the Fulfil callback response`)
       }
 
       const apiFSPIOPError = fspiopError.toApiErrorObject(Config.ERROR_HANDLING)
 
-      // Lets handle the abort validation and change the transfer state to reflect this
-      const transferAbortResult = await TransferService.handlePayeeResponse(transferId, payload, TransferEventAction.ABORT_VALIDATION, apiFSPIOPError)
-
-      /**
-       * TODO: BULK-Handle at BulkProcessingHandler (not in scope of #967)
-       * HOWTO: For regular transfers, send the fulfil from non-payee dfsp.
-       * Not sure if it will apply to bulk, as it could/should be captured
-       * at BulkPrepareHander. To be verified as part of future story.
-       */
-
-      // Set the event details to map to an ABORT_VALIDATION event targeted to the Position Handler
-      const eventDetail = {
-        functionality: TransferEventType.POSITION,
-        action: TransferEventAction.ABORT_VALIDATION
-      }
-
-      // Key position abort with payer account id
-      const payerAccount = await Participant.getAccountByNameAndCurrency(transfer.payerFsp, transfer.currency, Enum.Accounts.LedgerAccountType.POSITION)
-
-      // Publish message to Position Handler
-      await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, fspiopError: apiFSPIOPError, eventDetail, fromSwitch, toDestination: transfer.payerFsp, messageKey: payerAccount.participantCurrencyId.toString(), hubName: Config.HUB_NAME })
-
-      /**
-       * Send patch notification callback to original payee fsp if they asked for a patch response.
-       */
-      if (action === TransferEventAction.RESERVE) {
-        Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `callbackReservedAborted--${actionLetter}3`))
-
-        // Set the event details to map to an RESERVE_ABORTED event targeted to the Notification Handler
-        const reserveAbortedEventDetail = { functionality: TransferEventType.NOTIFICATION, action: TransferEventAction.RESERVED_ABORTED }
-
-        // Extract error information
-        const errorCode = apiFSPIOPError?.errorInformation?.errorCode
-        const errorDescription = apiFSPIOPError?.errorInformation?.errorDescription
-
-        // TODO: This should be handled by a PATCH /transfers/{id}/error callback in the future FSPIOP v1.2 specification, and instead we should just send the FSPIOP-Error instead!
-        // Ref: https://github.com/mojaloop/mojaloop-specification/issues/106.
-        const reservedAbortedPayload = {
-          transferId: transferAbortResult?.id,
-          completedTimestamp: transferAbortResult?.completedTimestamp && (new Date(Date.parse(transferAbortResult.completedTimestamp))).toISOString(),
-          transferState: TransferState.ABORTED,
-          extensionList: { // lets add the extension list to handle the limitation of the FSPIOP v1.1 specification by adding the error cause...
-            extension: [
-              {
-                key: 'cause',
-                value: `${errorCode}: ${errorDescription}`
-              }
-            ]
-          }
-        }
-        message.value.content.payload = reservedAbortedPayload
-        await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, eventDetail: reserveAbortedEventDetail, fromSwitch: true, toDestination: transfer.payeeFsp, hubName: Config.HUB_NAME })
-      }
+      // A DFSP may not change another DFSP's transfer. Reject the callback to its sender only: the
+      // transfer, its positions and the other parties are left as they are.
+      const eventDetail = { functionality, action: TransferEventAction.COMMIT }
+      await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, fspiopError: apiFSPIOPError, eventDetail, fromSwitch, hubName: Config.HUB_NAME })
 
       rethrow.rethrowAndCountFspiopError(apiFSPIOPError, { operation: 'processFulfilMessage' })
     }
+  }
+
+  // A bulk's individual transfers come from the bulk fulfil handler, which has already checked the bulk callback.
+  // As a second check, act only on a transfer whose own payee sent that callback. The destination isn't checked:
+  // a bulk callback may be addressed to the hub (mojaloop/project#3024). On a mismatch the transfer is left as it
+  // is; only the offset is committed.
+  const bulkActions = [TransferEventAction.BULK_COMMIT, TransferEventAction.BULK_ABORT]
+  const source = headers[Enum.Http.Headers.FSPIOP.SOURCE]
+  if (bulkActions.includes(action) && (!source || source.toLowerCase() !== transfer.payeeFsp.toLowerCase())) {
+    Logger.isErrorEnabled && Logger.error(Util.breadcrumb(location, `callbackErrorBulkSourceNotMatchingPayee--${actionLetter}2`))
+    const fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, `${Enum.Http.Headers.FSPIOP.SOURCE} does not match payee fsp on the bulk fulfil`)
+    await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, hubName: Config.HUB_NAME })
+    rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
   }
 
   // If execution continues after this point we are sure transfer exists and source matches payee fsp
@@ -412,97 +386,8 @@ const processFulfilMessage = async (message, functionality, span) => {
     rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
   }
 
-  Util.breadcrumb(location, { path: 'validationCheck' })
-  // Skip fulfilment validation for actions that use errorInformation instead of fulfilment
-  const actionsSkippingFulfilmentValidation = [
-    TransferEventAction.ABORT,
-    TransferEventAction.BULK_ABORT,
-    TransferEventAction.REJECT
-  ]
-  const skipValidation = actionsSkippingFulfilmentValidation.includes(action)
-
-  if (skipValidation) {
-    Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `Skipping fulfilment validation for action--${actionLetter}9`))
-  }
-  const isInvalid =
-    !skipValidation &&
-    (!payload.fulfilment ||
-      !Validator.validateFulfilCondition(payload.fulfilment, transfer.condition))
-
-  if (isInvalid) {
-    Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `callbackErrorInvalidFulfilment--${actionLetter}9`))
-    const fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, 'invalid fulfilment')
-    const apiFSPIOPError = fspiopError.toApiErrorObject(Config.ERROR_HANDLING)
-    const updatedTransfer = await TransferService.handlePayeeResponse(transferId, payload, TransferEventAction.ABORT_VALIDATION, apiFSPIOPError)
-    params.message.value.payload = {
-      ...params.message.value.payload,
-      completedTimestamp: updatedTransfer.completedTimestamp
-    }
-    const eventDetail = { functionality: TransferEventType.POSITION, action: TransferEventAction.ABORT_VALIDATION }
-    /**
-     * TODO: BulkProcessingHandler (not in scope of #967) The individual transfer is ABORTED by notification is never sent.
-     */
-    // Key position validation abort with payer account id
-
-    const cyrilResult = await FxService.Cyril.processAbortMessage(transferId)
-
-    params.message.value.content.context = {
-      ...params.message.value.content.context,
-      cyrilResult
-    }
-    if (cyrilResult.positionChanges.length > 0) {
-      const participantCurrencyId = cyrilResult.positionChanges[0].participantCurrencyId
-      await Kafka.proceed(
-        Config.KAFKA_CONFIG,
-        params,
-        {
-          consumerCommit,
-          fspiopError: apiFSPIOPError,
-          eventDetail,
-          messageKey: participantCurrencyId.toString(),
-          topicNameOverride: Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.ABORT,
-          hubName: Config.HUB_NAME
-        }
-      )
-    } else {
-      const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
-      rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
-    }
-
-    // const payerAccount = await Participant.getAccountByNameAndCurrency(transfer.payerFsp, transfer.currency, Enum.Accounts.LedgerAccountType.POSITION)
-    // await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, fspiopError: apiFSPIOPError, eventDetail, messageKey: payerAccount.participantCurrencyId.toString(), hubName: Config.HUB_NAME })
-
-    // emit an extra message -  RESERVED_ABORTED if action === TransferEventAction.RESERVE
-    if (action === TransferEventAction.RESERVE) {
-      // Get the updated transfer now that completedTimestamp will be different
-      const transferAbortResult = await TransferService.getById(transferId)
-      Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `callbackReservedAborted--${actionLetter}1`))
-      const eventDetail = { functionality: TransferEventType.NOTIFICATION, action: TransferEventAction.RESERVED_ABORTED }
-
-      // Extract error information
-      const errorCode = apiFSPIOPError && apiFSPIOPError.errorInformation && apiFSPIOPError.errorInformation.errorCode
-      const errorDescription = apiFSPIOPError && apiFSPIOPError.errorInformation && apiFSPIOPError.errorInformation.errorDescription
-
-      // TODO: This should be handled by a PATCH /transfers/{id}/error callback in the future FSPIOP v1.2 specification, and instead we should just send the FSPIOP-Error instead! Ref: https://github.com/mojaloop/mojaloop-specification/issues/106.
-      const reservedAbortedPayload = {
-        transferId: transferAbortResult && transferAbortResult.id,
-        completedTimestamp: transferAbortResult && transferAbortResult.completedTimestamp && (new Date(Date.parse(transferAbortResult.completedTimestamp))).toISOString(),
-        transferState: TransferState.ABORTED,
-        extensionList: { // lets add the extension list to handle the limitation of the FSPIOP v1.1 specification by adding the error cause...
-          extension: [
-            {
-              key: 'cause',
-              value: `${errorCode}: ${errorDescription}`
-            }
-          ]
-        }
-      }
-      message.value.content.payload = reservedAbortedPayload
-      await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, eventDetail, fromSwitch: true, toDestination: transfer.payeeFsp, hubName: Config.HUB_NAME })
-    }
-    rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
-  }
-
+  // Check the transfer can still be decided before anything below writes to it: an invalid
+  // fulfilment aborts the transfer, so it must never reach a transfer that is already final or expired.
   if (transfer.transferState !== Enum.Transfers.TransferInternalState.RESERVED &&
       transfer.transferState !== Enum.Transfers.TransferInternalState.RESERVED_FORWARDED
   ) {
@@ -560,20 +445,104 @@ const processFulfilMessage = async (message, functionality, span) => {
     rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
   }
 
+  Util.breadcrumb(location, { path: 'validationCheck' })
+  // Skip fulfilment validation for actions that use errorInformation instead of fulfilment
+  const actionsSkippingFulfilmentValidation = [
+    TransferEventAction.ABORT,
+    TransferEventAction.BULK_ABORT,
+    TransferEventAction.REJECT
+  ]
+  const skipValidation = actionsSkippingFulfilmentValidation.includes(action)
+
+  if (skipValidation) {
+    Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `Skipping fulfilment validation for action--${actionLetter}9`))
+  }
+  const isInvalid =
+    !skipValidation &&
+    (!payload.fulfilment ||
+      !Validator.validateFulfilCondition(payload.fulfilment, transfer.condition))
+
+  if (isInvalid) {
+    Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `callbackErrorInvalidFulfilment--${actionLetter}9`))
+    const fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, 'invalid fulfilment')
+    const apiFSPIOPError = fspiopError.toApiErrorObject(Config.ERROR_HANDLING)
+    const updatedTransfer = await TransferService.handlePayeeResponse(transferId, payload, TransferEventAction.ABORT_VALIDATION, apiFSPIOPError)
+    params.message.value.payload = {
+      ...params.message.value.payload,
+      completedTimestamp: updatedTransfer.completedTimestamp
+    }
+    const eventDetail = { functionality: TransferEventType.POSITION, action: TransferEventAction.ABORT_VALIDATION }
+    /**
+     * TODO: BulkProcessingHandler (not in scope of #967) The individual transfer is ABORTED by notification is never sent.
+     */
+    // Key position validation abort with payer account id
+
+    const cyrilResult = await FxService.Cyril.processAbortMessage(transferId)
+
+    params.message.value.content.context = {
+      ...params.message.value.content.context,
+      cyrilResult
+    }
+    if (cyrilResult.positionChanges.length > 0) {
+      const participantCurrencyId = cyrilResult.positionChanges[0].participantCurrencyId
+      await Kafka.proceed(
+        Config.KAFKA_CONFIG,
+        params,
+        {
+          consumerCommit,
+          fspiopError: apiFSPIOPError,
+          eventDetail,
+          messageKey: participantCurrencyId.toString(),
+          topicNameOverride: getPositionTopic(),
+          hubName: Config.HUB_NAME
+        }
+      )
+    } else {
+      const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
+      rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
+    }
+
+    // const payerAccount = await Participant.getAccountByNameAndCurrency(transfer.payerFsp, transfer.currency, Enum.Accounts.LedgerAccountType.POSITION)
+    // await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, fspiopError: apiFSPIOPError, eventDetail, messageKey: payerAccount.participantCurrencyId.toString(), hubName: Config.HUB_NAME })
+
+    // emit an extra message -  RESERVED_ABORTED if action === TransferEventAction.RESERVE
+    if (action === TransferEventAction.RESERVE) {
+      // Get the updated transfer now that completedTimestamp will be different
+      const transferAbortResult = await TransferService.getById(transferId)
+      Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `callbackReservedAborted--${actionLetter}1`))
+      const eventDetail = { functionality: TransferEventType.NOTIFICATION, action: TransferEventAction.RESERVED_ABORTED }
+
+      // Extract error information
+      const errorCode = apiFSPIOPError && apiFSPIOPError.errorInformation && apiFSPIOPError.errorInformation.errorCode
+      const errorDescription = apiFSPIOPError && apiFSPIOPError.errorInformation && apiFSPIOPError.errorInformation.errorDescription
+
+      // TODO: This should be handled by a PATCH /transfers/{id}/error callback in the future FSPIOP v1.2 specification, and instead we should just send the FSPIOP-Error instead! Ref: https://github.com/mojaloop/mojaloop-specification/issues/106.
+      const reservedAbortedPayload = {
+        transferId: transferAbortResult && transferAbortResult.id,
+        completedTimestamp: transferAbortResult && transferAbortResult.completedTimestamp && (new Date(Date.parse(transferAbortResult.completedTimestamp))).toISOString(),
+        transferState: TransferState.ABORTED,
+        extensionList: { // lets add the extension list to handle the limitation of the FSPIOP v1.1 specification by adding the error cause...
+          extension: [
+            {
+              key: 'cause',
+              value: `${errorCode}: ${errorDescription}`
+            }
+          ]
+        }
+      }
+      message.value.content.payload = reservedAbortedPayload
+      await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, eventDetail, fromSwitch: true, toDestination: transfer.payeeFsp, hubName: Config.HUB_NAME })
+    }
+    rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
+  }
+
   // Validations Succeeded - process the fulfil
   Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, { path: 'validationPassed' }))
   switch (action) {
     case TransferEventAction.COMMIT:
     case TransferEventAction.RESERVE:
     case TransferEventAction.BULK_COMMIT: {
-      let topicNameOverride
-      if (action === TransferEventAction.COMMIT) {
-        topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.COMMIT
-      } else if (action === TransferEventAction.RESERVE) {
-        topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.RESERVE
-      } else if (action === TransferEventAction.BULK_COMMIT) {
-        topicNameOverride = Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.BULK_COMMIT
-      }
+      const topicNameOverride = getPositionTopic()
 
       Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `positionTopic2--${actionLetter}12`))
       await TransferService.handlePayeeResponse(transferId, payload, action)
@@ -618,61 +587,74 @@ const processFulfilMessage = async (message, functionality, span) => {
       } catch (err) {
         Logger.isErrorEnabled && Logger.error(`${Util.breadcrumb(location)}::${err.message}`)
         fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, 'API specification undefined errorCode')
-        await TransferService.handlePayeeResponse(transferId, payload, action, fspiopError.toApiErrorObject(Config.ERROR_HANDLING))
-        const eventDetail = { functionality: TransferEventType.POSITION, action }
-        // Key position abort with payer account id
-        const payerAccount = await Participant.getAccountByNameAndCurrency(transfer.payerFsp, transfer.currency, Enum.Accounts.LedgerAccountType.POSITION)
-        await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING), eventDetail, messageKey: payerAccount.participantCurrencyId.toString(), hubName: Config.HUB_NAME })
-        rethrow.rethrowAndCountFspiopError(fspiopError)
+      }
+      // The batch position handler releases the payer's reservation from the cyrilResult, as for a regular abort.
+      // Its first position change is the payer's position account, which keys the message.
+      // Read it before recording the error: if it fails, the transfer stays RESERVED and the timeout releases it.
+      const cyrilResult = await FxService.Cyril.processAbortMessage(transferId)
+      if (cyrilResult.positionChanges.length === 0) {
+        const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
+        rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
       }
       await TransferService.handlePayeeResponse(transferId, payload, action, fspiopError.toApiErrorObject(Config.ERROR_HANDLING))
       const eventDetail = { functionality: TransferEventType.POSITION, action }
-      // Key position abort with payer account id
-      const payerAccount = await Participant.getAccountByNameAndCurrency(transfer.payerFsp, transfer.currency, Enum.Accounts.LedgerAccountType.POSITION)
-      await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING), eventDetail, messageKey: payerAccount.participantCurrencyId.toString(), hubName: Config.HUB_NAME })
+      params.message.value.content.context = {
+        ...params.message.value.content.context,
+        cyrilResult
+      }
+      const participantCurrencyId = cyrilResult.positionChanges[0].participantCurrencyId
+      await Kafka.proceed(Config.KAFKA_CONFIG, params, {
+        consumerCommit,
+        fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING),
+        eventDetail,
+        messageKey: participantCurrencyId.toString(),
+        topicNameOverride: getPositionTopic(),
+        hubName: Config.HUB_NAME
+      })
       rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
       break
     }
     case TransferEventAction.ABORT: {
       Logger.isInfoEnabled && Logger.info(Util.breadcrumb(location, `positionTopic4--${actionLetter}14`))
       let fspiopError
+      let isUndefinedErrorCode = false
       const eInfo = payload.errorInformation
       try { // handle only valid errorCodes provided by the payee
         fspiopError = ErrorHandler.Factory.createFSPIOPErrorFromErrorInformation(eInfo)
       } catch (err) {
         Logger.isErrorEnabled && Logger.error(`${Util.breadcrumb(location)}::${err.message}`)
+        // Abort with a validation error instead. Like any other abort, it goes to the batch position handler with
+        // the cyrilResult it releases the reservation from.
         fspiopError = ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, 'API specification undefined errorCode')
-        await TransferService.handlePayeeResponse(transferId, payload, action, fspiopError.toApiErrorObject(Config.ERROR_HANDLING))
-        const eventDetail = { functionality: TransferEventType.POSITION, action }
-        // Key position abort with payer account id
-        const payerAccount = await Participant.getAccountByNameAndCurrency(transfer.payerFsp, transfer.currency, Enum.Accounts.LedgerAccountType.POSITION)
-        await Kafka.proceed(Config.KAFKA_CONFIG, params, { consumerCommit, fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING), eventDetail, messageKey: payerAccount.participantCurrencyId.toString(), hubName: Config.HUB_NAME })
+        isUndefinedErrorCode = true
+      }
+      // Read the cyrilResult before recording the error: if it fails, the transfer stays RESERVED and the timeout
+      // releases it.
+      const cyrilResult = await FxService.Cyril.processAbortMessage(transferId)
+      if (cyrilResult.positionChanges.length === 0) {
+        const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
         rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
       }
       await TransferService.handlePayeeResponse(transferId, payload, action, fspiopError.toApiErrorObject(Config.ERROR_HANDLING))
       const eventDetail = { functionality: TransferEventType.POSITION, action }
-      const cyrilResult = await FxService.Cyril.processAbortMessage(transferId)
-
       params.message.value.content.context = {
         ...params.message.value.content.context,
         cyrilResult
       }
-      if (cyrilResult.positionChanges.length > 0) {
-        const participantCurrencyId = cyrilResult.positionChanges[0].participantCurrencyId
-        await Kafka.proceed(
-          Config.KAFKA_CONFIG,
-          params,
-          {
-            consumerCommit,
-            fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING),
-            eventDetail,
-            messageKey: participantCurrencyId.toString(),
-            topicNameOverride: Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP?.POSITION?.ABORT,
-            hubName: Config.HUB_NAME
-          }
-        )
-      } else {
-        const fspiopError = ErrorHandler.Factory.createInternalServerFSPIOPError('Invalid cyril result')
+      const participantCurrencyId = cyrilResult.positionChanges[0].participantCurrencyId
+      await Kafka.proceed(
+        Config.KAFKA_CONFIG,
+        params,
+        {
+          consumerCommit,
+          fspiopError: fspiopError.toApiErrorObject(Config.ERROR_HANDLING),
+          eventDetail,
+          messageKey: participantCurrencyId.toString(),
+          topicNameOverride: getPositionTopic(),
+          hubName: Config.HUB_NAME
+        }
+      )
+      if (isUndefinedErrorCode) {
         rethrow.rethrowAndCountFspiopError(fspiopError, { operation: 'processFulfilMessage' })
       }
     }
@@ -731,7 +713,7 @@ const processFxFulfilMessage = async (message, functionality, span) => {
   }
 
   const transfer = await fxFulfilService.getFxTransferDetails(commitRequestId, functionality)
-  await fxFulfilService.validateHeaders({ transfer, headers, payload })
+  await fxFulfilService.validateHeaders({ transfer, headers, functionality })
 
   // If execution continues after this point we are sure fxTransfer exists and source matches payee fsp
   const histTimerDuplicateCheckEnd = Metrics.getHistogram(
@@ -752,9 +734,11 @@ const processFxFulfilMessage = async (message, functionality, span) => {
 
   // Transfer is not a duplicate, or message hasn't been changed.
 
-  payload.fulfilment && await fxFulfilService.validateFulfilment(transfer, payload)
-  await fxFulfilService.validateTransferState(transfer, functionality)
+  // Check the fxTransfer can still be decided before validating the fulfilment: an invalid fulfilment
+  // aborts the fxTransfer, so it must never reach one that is already final or expired.
+  await fxFulfilService.validateTransferState(transfer, functionality, action)
   await fxFulfilService.validateExpirationDate(transfer, functionality)
+  payload.fulfilment && await fxFulfilService.validateFulfilment(transfer, payload)
 
   log.info('Validations Succeeded - process the fxFulfil...')
 

@@ -80,6 +80,7 @@ export interface ApplicationConfig {
   HANDLERS_TIMEOUT_DISABLED: boolean,
   HANDLERS_TIMEOUT_TIMEXP: string,
   HANDLERS_TIMEOUT_TIMEZONE: string,
+  HANDLERS_TIMEOUT_FORWARDED_MAX_ATTEMPTS: number,
   CACHE_CONFIG: {
     CACHE_ENABLED: boolean
     MAX_BYTE_SIZE: number,
@@ -105,6 +106,28 @@ export interface ApplicationConfig {
   API_DOC_ENDPOINTS_ENABLED: boolean,
   WINDOW_AGGREGATION_RETRY_COUNT: number,
   WINDOW_AGGREGATION_RETRY_INTERVAL: number,
+  /**
+   * How long the deferredSettlement handler waits before it closes a settlement window, in
+   * milliseconds, so that transfers still in flight for that window reach their final state first.
+   * 0 closes the window straight away.
+   *
+   * @default 0 when `WINDOW_AGGREGATION.CLOSE_DELAY_MS` is not set. `config/default.json` sets 30000.
+   */
+  WINDOW_AGGREGATION_CLOSE_DELAY_MS: number,
+  /**
+   * How many times a settlement update is retried after the database reports a deadlock.
+   * Set by `DEADLOCK.RETRIES`.
+   *
+   * @default 3
+   */
+  SETTLEMENT_DEADLOCK_RETRIES: number,
+  /**
+   * How long a settlement update waits before a deadlock retry, in milliseconds. The wait is this
+   * value multiplied by the number of the retry. Set by `DEADLOCK.RETRY_DELAY_MS`.
+   *
+   * @default 50
+   */
+  SETTLEMENT_DEADLOCK_RETRY_DELAY_MS: number,
 
 
   PAYEE_PARTICIPANT_CURRENCY_VALIDATION_ENABLED: boolean,
@@ -166,6 +189,8 @@ export interface DatabaseConfig {
     user: string,
     password: string,
     database: string,
+    /** Extra driver options from DATABASE.ADDITIONAL_CONNECTION_OPTIONS, e.g. `ssl` */
+    [option: string]: unknown,
   },
   pool: {
     min: number,
@@ -291,21 +316,6 @@ interface KafkaProducerTopicConfig {
 }
 
 export interface KafkaConfig {
-  EVENT_TYPE_ACTION_TOPIC_MAP: {
-    POSITION: {
-      PREPARE: string | null,
-      FX_PREPARE: string | null,
-      BULK_PREPARE: string | null,
-      COMMIT: string | null,
-      BULK_COMMIT: string | null,
-      RESERVE: string | null,
-      FX_RESERVE: string | null,
-      TIMEOUT_RESERVED: string | null,
-      FX_TIMEOUT_RESERVED: string | null,
-      ABORT: string | null,
-      FX_ABORT: string | null,
-    }
-  },
   TOPIC_TEMPLATES: {
     PARTICIPANT_TOPIC_TEMPLATE: KafkaTopicTemplate,
     GENERAL_TOPIC_TEMPLATE: KafkaTopicTemplate,

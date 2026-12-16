@@ -549,8 +549,8 @@ Test('Transfer handler', transferHandlerTest => {
       }
     })
 
-    prepareTest.test('use topic name override if specified in config', async (test) => {
-      Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.PREPARE = 'topic-test-override'
+    prepareTest.test('send the position message to the batch position handler\'s topic', async (test) => {
+      Kafka.transformGeneralTopicName.withArgs(Sinon.match.any, Enum.Events.Event.Type.TRANSFER, 'position-batch').returns('topic-transfer-position-batch')
       const localMessages = MainUtil.clone(messages)
       // here copy
       await Consumer.createHandler(topicName, config, command)
@@ -569,9 +569,8 @@ Test('Transfer handler', transferHandlerTest => {
       test.equal(kafkaCallOne.args[2].eventDetail.functionality, Enum.Events.Event.Type.POSITION)
       test.equal(kafkaCallOne.args[2].eventDetail.action, Enum.Events.Event.Action.PREPARE)
       test.equal(kafkaCallOne.args[2].messageKey, '1')
-      test.equal(kafkaCallOne.args[2].topicNameOverride, 'topic-test-override')
+      test.equal(kafkaCallOne.args[2].topicNameOverride, 'topic-transfer-position-batch')
       test.equal(result, true)
-      delete Config.KAFKA_CONFIG.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.PREPARE
       test.end()
     })
 

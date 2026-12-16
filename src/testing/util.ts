@@ -3,9 +3,10 @@ import assert from 'node:assert'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createServer } from 'node:net';
-import { Request, ReqRefDefaults } from '@hapi/hapi';
-import { Snapshot } from './snapshot';
+import { createServer } from 'node:net'
+import { Request, ReqRefDefaults } from '@hapi/hapi'
+import { Snapshot } from './snapshot'
+import Harness, { MojaloopKafkaMessage } from './harness/harness'
 
 export const PROJECT_ROOT = path.resolve(__dirname, '../..')
 
@@ -218,6 +219,46 @@ export async function sleepSeconds(seconds: number) {
 }
 
 /**
+ * @description Wait until the last kafka message the harness has consumed satisfies `matches`, and
+ *   return it.
+ *
+ *   Use it after a call that produces a message which nothing else waits for, so that the message
+ *   cannot arrive in the middle of a later step. It waits for one specific message rather than for
+ *   a number of messages, and needs nothing from the harness but `spoolLast()`.
+ *
+ * @param description what is being waited for, used in the error when it does not arrive.
+ */
+export const waitForLastMessage = (
+  harness: Harness,
+  matches: (message: MojaloopKafkaMessage) => boolean,
+  description: string,
+  timeoutMs: number = 5_000
+): Promise<MojaloopKafkaMessage> => new Promise((resolve, reject) => {
+  const start = performance.now()
+  const check = () => {
+    let last: MojaloopKafkaMessage | undefined
+    try {
+      last = harness.spoolLast(1)[0]
+    } catch {
+      // Nothing has been consumed yet.
+    }
+    if (last && matches(last)) {
+      resolve(last)
+      return
+    }
+    if (performance.now() - start >= timeoutMs) {
+      const found = last
+        ? `${last.topic} ${last.valueParsed.metadata?.event?.action}: ${JSON.stringify(last.valueParsed.content?.payload)}`
+        : 'none'
+      reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${description}. Last message consumed: ${found}`))
+      return
+    }
+    setTimeout(check, 20)
+  }
+  check()
+})
+
+/**
  * @function createRequest
  *
  * @description Create a mock hapi request handler
@@ -330,4 +371,43 @@ export const prettyPrintPosition = (
   ${role}   | ${'start'.padEnd(lenColumns)}| ${'end'.padEnd(lenColumns)}
   pending | ${start.reservedValue.padEnd(lenColumns)}| ${end.reservedValue.padEnd(lenColumns)}
   posted  | ${start.value.padEnd(lenColumns)}| ${end.value.padEnd(lenColumns)}`
+}
+export type TimeUnit = 'ms' | 's' | 'm' | 'h' | 'd'
+
+/**
+ * @description Returns a date a specified amount of time in the future.
+ */
+export const futureDate = (
+  amount: number, 
+  unit: TimeUnit = 'ms', 
+  now: Date = new Date(),
+): Date => {
+  assert(amount > 0, `Invalid amount: ${amount}.`)
+  if (Number.isNaN(now.getTime())) {
+    throw new TypeError(`now must be a valid date.`)
+  }
+  let multiplier: number
+  switch (unit) {
+    case 'ms': 
+      multiplier = 1;
+      break;
+    case 's': 
+      multiplier = 1000;
+      break;
+    case 'm':
+      multiplier = 1000 * 60;
+      break;
+    case 'h':
+      multiplier = 1000 * 60 * 60;
+      break;
+    case 'd':
+      multiplier = 1000 * 60 * 60 * 24;
+      break;
+    default:
+      throw new Error(`unit must be one of: 'ms' | 's' | 'm' | 'h' | 'd'`)
+  }
+  const msToJump = Math.floor(amount * multiplier)
+  const then = new Date(now.getTime() + msToJump)
+
+  return then
 }

@@ -186,20 +186,6 @@ export function assertKafkaProducerConfig(input: unknown): void {
  */
 export function assertKafkaConfig(input: unknown): void {
   const unsafeConfig = input as KafkaConfig
-  assertNestedFields(unsafeConfig, 'EVENT_TYPE_ACTION_TOPIC_MAP.POSITION')
-
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.PREPARE)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.FX_PREPARE)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.BULK_PREPARE)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.COMMIT)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.BULK_COMMIT)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.RESERVE)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.FX_RESERVE)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.TIMEOUT_RESERVED)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.FX_TIMEOUT_RESERVED)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.ABORT)
-  assertStringOrNull(unsafeConfig.EVENT_TYPE_ACTION_TOPIC_MAP.POSITION.FX_ABORT)
-
   assertNestedFields(unsafeConfig, 'TOPIC_TEMPLATES.PARTICIPANT_TOPIC_TEMPLATE.TEMPLATE')
   assertNestedFields(unsafeConfig, 'TOPIC_TEMPLATES.PARTICIPANT_TOPIC_TEMPLATE.REGEX')
   assertNestedFields(unsafeConfig, 'TOPIC_TEMPLATES.GENERAL_TOPIC_TEMPLATE.TEMPLATE')
@@ -483,15 +469,16 @@ export function assertRange(input: any, minInclusive: number, maxInclusive: numb
 /**
  * @function assertNestedFields
  * @description Assert that a nested field is defined in the raw config.
+ * @param path - `.` separated paths, e.g. a.b.c gets object[a][b][c].
  */
-export function assertNestedFields(rawConfig: any, path: string): void {
+export function assertNestedFields(rawConfig: any, path: string, message: string = ''): void {
   const parts = path.split('.')
   let current = rawConfig
   let traversed = ''
 
   for (const part of parts) {
     traversed = traversed ? `${traversed}.${part}` : part
-    assert(current[part] !== undefined, `expected \`${traversed}\` to be defined`)
+    assert(current[part] !== undefined, `expected \`${traversed}\` to be defined ${message}`)
     current = current[part]
   }
 }

@@ -37,6 +37,8 @@ Test('handlers', handlersTest => {
 
       const result = await Handlers.registerAllHandlers()
       test.equal(result, true)
+      test.ok(Handlers.positionsBatch.registerAllHandlers.calledOnce, 'the batch position handler is registered')
+      test.ok(Handlers.positions.registerAllHandlers.notCalled, 'the single-message position handler is not')
       test.end()
     })
 

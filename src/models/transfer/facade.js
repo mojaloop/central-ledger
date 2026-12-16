@@ -270,6 +270,9 @@ const getTransferInfoToChangePosition = async (id, transferParticipantRoleTypeId
   }
 }
 
+// States in which a payee's response (fulfil, reject or error) may still decide a transfer.
+const PAYEE_RESPONSE_ACCEPTED_STATES = new Set([TransferInternalState.RESERVED, TransferInternalState.RESERVED_FORWARDED])
+
 const savePayeeTransferResponse = async (transferId, payload, action, fspiopError) => {
   const histTimerSavePayeeTranferResponsedEnd = Metrics.getHistogram(
     'model_transfer',
@@ -357,6 +360,17 @@ const savePayeeTransferResponse = async (transferId, payload, action, fspiopErro
     ).startTimer()
 
     await knex.transaction(async (trx) => {
+      // The payee's response may only decide a transfer that is still reserved. The fulfil handler checks
+      // this first; this guard stops any other path from overwriting a state that was already committed.
+      // It is a plain read, not a lock, so it does not serialize concurrent writers of the same transfer.
+      const latestState = await knex('transferStateChange').transacting(trx)
+        .where({ transferId })
+        .orderBy('transferStateChangeId', 'desc')
+        .first('transferStateId')
+      if (!PAYEE_RESPONSE_ACCEPTED_STATES.has(latestState?.transferStateId)) {
+        logger.error('savePayeeTransferResponse::transfer not in a state that accepts a payee response, nothing written', { transferId, action, state: latestState?.transferStateId })
+        throw ErrorHandler.Factory.createFSPIOPError(ErrorHandler.Enums.FSPIOPErrorCodes.VALIDATION_ERROR, 'non-RESERVED transfer state')
+      }
       try {
         if (!fspiopError && [TransferEventAction.COMMIT, TransferEventAction.BULK_COMMIT, TransferEventAction.RESERVE].includes(action)) {
           const res = await Db.from('settlementWindow').query(builder => {
@@ -826,7 +840,9 @@ const _getTransferList = async (knex, tableName = 'transferTimeout', transaction
     .leftJoin('externalParticipant AS ep2', 'ep2.externalParticipantId', 'tp2.externalParticipantId')
     .innerJoin('participant AS p1', 'p1.participantId', 'tp1.participantId')
     .innerJoin('participant AS p2', 'p2.participantId', 'tp2.participantId')
-    .innerJoin(knex('transferStateChange AS tsc2')
+    // Left join: a transfer that expired before it was reserved has no position change, and must
+    // still be listed so its payer is notified.
+    .leftJoin(knex('transferStateChange AS tsc2')
       .select('tsc2.transferId', 'tsc2.transferStateChangeId', 'ppc1.participantCurrencyId')
       .innerJoin(`${tableName} AS tt2`, 'tt2.transferId', 'tsc2.transferId')
       .innerJoin('participantPositionChange AS ppc1', 'ppc1.transferStateChangeId', 'tsc2.transferStateChangeId')
@@ -879,7 +895,9 @@ const _getFxTransferList = async (knex, tableName = 'fxTransferTimeout', transac
     .leftJoin('externalParticipant AS ep2', 'ep2.externalParticipantId', 'ftp2.externalParticipantId')
     .innerJoin('participant AS p1', 'p1.participantId', 'ftp1.participantId')
     .innerJoin('participant AS p2', 'p2.participantId', 'ftp2.participantId')
-    .innerJoin(knex('fxTransferStateChange AS ftsc2')
+    // Left join: an fxTransfer that expired before it was reserved has no position change, and must
+    // still be listed so its initiating FSP is notified.
+    .leftJoin(knex('fxTransferStateChange AS ftsc2')
       .select('ftsc2.commitRequestId', 'ftsc2.fxTransferStateChangeId', 'ppc1.participantCurrencyId')
       .innerJoin(`${tableName} AS ftt2`, 'ftt2.commitRequestId', 'ftsc2.commitRequestId')
       .innerJoin('participantPositionChange AS ppc1', 'ppc1.fxTransferStateChangeId', 'ftsc2.fxTransferStateChangeId')
@@ -929,6 +947,43 @@ const _getFxTransferList = async (knex, tableName = 'fxTransferTimeout', transac
  * @property {String} commitRequestId
  * @property {Date} expirationDate
  * @property {Date} createdDate
+ * @property {String} transferStateId
+ * @property {String} initiatingFsp
+ * @property {String} counterPartyFsp
+ * @property {Integer} initiatingParticipantCurrencyId
+ * @property {Integer} counterPartyParticipantCurrencyId
+ * @property {Integer} effectedParticipantCurrencyId
+ * @property {String} externalInitiatingFspName
+ * @property {String} externalCounterPartyFspName
+ */
+
+/**
+ * @typedef {Object} ForwardedTransfer
+ *
+ * @property {Integer} transferForwardedId
+ * @property {String} transferId
+ * @property {Date} expirationDate
+ * @property {Date} createdDate
+ * @property {Integer} attemptCount
+ * @property {String} transferStateId
+ * @property {String} payerFsp
+ * @property {String} payeeFsp
+ * @property {Integer} payerParticipantCurrencyId
+ * @property {Integer} payeeParticipantCurrencyId
+ * @property {Integer} effectedParticipantCurrencyId
+ * @property {Integer} bulkTransferId
+ * @property {String} externalPayerName
+ * @property {String} externalPayeeName
+ */
+
+/**
+ * @typedef {Object} ForwardedFxTransfer
+ *
+ * @property {Integer} fxTransferForwardedId
+ * @property {String} commitRequestId
+ * @property {Date} expirationDate
+ * @property {Date} createdDate
+ * @property {Integer} attemptCount
  * @property {String} transferStateId
  * @property {String} initiatingFsp
  * @property {String} counterPartyFsp

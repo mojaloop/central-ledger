@@ -80,7 +80,8 @@ const resolveConfig = (rawConfig: any): UnsafeApplicationConfig => {
         port: rawConfig.DATABASE.PORT,
         user: rawConfig.DATABASE.USER,
         password: rawConfig.DATABASE.PASSWORD,
-        database: rawConfig.DATABASE.SCHEMA
+        database: rawConfig.DATABASE.SCHEMA,
+        ...defaultTo(rawConfig.DATABASE.ADDITIONAL_CONNECTION_OPTIONS, {})
       },
       pool: {
         min: rawConfig.DATABASE.POOL_MIN_SIZE,
@@ -118,6 +119,7 @@ const resolveConfig = (rawConfig: any): UnsafeApplicationConfig => {
     HANDLERS_TIMEOUT_DISABLED: rawConfig.HANDLERS.TIMEOUT.DISABLED,
     HANDLERS_TIMEOUT_TIMEXP: rawConfig.HANDLERS.TIMEOUT.TIMEXP,
     HANDLERS_TIMEOUT_TIMEZONE: rawConfig.HANDLERS.TIMEOUT.TIMEZONE,
+    HANDLERS_TIMEOUT_FORWARDED_MAX_ATTEMPTS: defaultTo(rawConfig.HANDLERS.TIMEOUT.FORWARDED_MAX_ATTEMPTS, 3),
     INSTRUMENTATION_METRICS_DISABLED: rawConfig.INSTRUMENTATION.METRICS.DISABLED,
     INSTRUMENTATION_METRICS_LABELS: rawConfig.INSTRUMENTATION.METRICS.labels,
     INSTRUMENTATION_METRICS_CONFIG: rawConfig.INSTRUMENTATION.METRICS.config,
@@ -133,6 +135,9 @@ const resolveConfig = (rawConfig: any): UnsafeApplicationConfig => {
     API_DOC_ENDPOINTS_ENABLED: defaultTo(rawConfig.API_DOC_ENDPOINTS_ENABLED, false),
     WINDOW_AGGREGATION_RETRY_COUNT: rawConfig.WINDOW_AGGREGATION.RETRY_COUNT,
     WINDOW_AGGREGATION_RETRY_INTERVAL: rawConfig.WINDOW_AGGREGATION.RETRY_INTERVAL,
+    WINDOW_AGGREGATION_CLOSE_DELAY_MS: defaultTo(rawConfig.WINDOW_AGGREGATION.CLOSE_DELAY_MS, 0),
+    SETTLEMENT_DEADLOCK_RETRIES: defaultTo(rawConfig.DEADLOCK?.RETRIES, 3),
+    SETTLEMENT_DEADLOCK_RETRY_DELAY_MS: defaultTo(rawConfig.DEADLOCK?.RETRY_DELAY_MS, 50),
     KAFKA_CONFIG: kafka,
     SERVER_PRINT_ROUTES_ON_STARTUP: defaultTo(rawConfig.SERVER_PRINT_ROUTES_ON_STARTUP, true),
     LEDGER: defaultTo(rawConfig.LEDGER, 'LEGACY'),
@@ -174,6 +179,7 @@ const parseAndValidateConfig = (unsafeConfig: UnsafeApplicationConfig): Applicat
   assertBoolean(unsafeConfig.HANDLERS_TIMEOUT_DISABLED)
   assertString(unsafeConfig.HANDLERS_TIMEOUT_TIMEXP)
   assertString(unsafeConfig.HANDLERS_TIMEOUT_TIMEZONE)
+  assertNumber(unsafeConfig.HANDLERS_TIMEOUT_FORWARDED_MAX_ATTEMPTS)
   assert(unsafeConfig.CACHE_CONFIG)
   assertBoolean(unsafeConfig.CACHE_CONFIG.CACHE_ENABLED)
   assertNumber(unsafeConfig.CACHE_CONFIG.MAX_BYTE_SIZE)
@@ -196,6 +202,9 @@ const parseAndValidateConfig = (unsafeConfig: UnsafeApplicationConfig): Applicat
   assertInstrumentationMetricsLabels(unsafeConfig.INSTRUMENTATION_METRICS_LABELS)
   assertInstrumentationConfig(unsafeConfig.INSTRUMENTATION_METRICS_CONFIG)
   assertBoolean(unsafeConfig.API_DOC_ENDPOINTS_ENABLED)
+  assertNumber(unsafeConfig.WINDOW_AGGREGATION_CLOSE_DELAY_MS)
+  assertNumber(unsafeConfig.SETTLEMENT_DEADLOCK_RETRIES)
+  assertNumber(unsafeConfig.SETTLEMENT_DEADLOCK_RETRY_DELAY_MS)
   assertBoolean(unsafeConfig.PAYEE_PARTICIPANT_CURRENCY_VALIDATION_ENABLED)
   assertBoolean(unsafeConfig.SERVER_PRINT_ROUTES_ON_STARTUP)
 
@@ -214,18 +223,31 @@ const parseAndValidateConfig = (unsafeConfig: UnsafeApplicationConfig): Applicat
   return unsafeConfig as ApplicationConfig
 }
 
-const makeConfig = (): ApplicationConfig => {
+/**
+ * @function loadConfigRaw
+ * @description Load the config file, with the `CLEDG_` environment overrides applied, as it is before
+ *   resolveConfig() reshapes it. The file is `config/default.json` unless `PATH_TO_CONFIG_FILE` is set.
+ *
+ *   The object returned is the one `require()` caches for the config file, extended by RC(). Copy it
+ *   before changing it, or every config loaded later in the same process sees the change.
+ */
+const loadConfigRaw = (): any => {
   const PATH_TO_CONFIG_FILE = defaultEnvString(
     process.env,
     'PATH_TO_CONFIG_FILE',
     path.join(__dirname, '../../..', 'config/default.json')
   )
-  logger.info(`makeConfig() - Loading config from: ${PATH_TO_CONFIG_FILE}`)
-  const raw = parseStringsInObject(RC('CLEDG', require(PATH_TO_CONFIG_FILE)))
+  logger.info(`loadConfigRaw() - Loading config from: ${PATH_TO_CONFIG_FILE}`)
+
+  return parseStringsInObject(RC('CLEDG', require(PATH_TO_CONFIG_FILE)))
+}
+
+const makeConfig = (): ApplicationConfig => {
+  const raw = loadConfigRaw()
   const resolved = resolveConfig(raw)
   const validated = parseAndValidateConfig(resolved)
 
   return validated
 }
 
-export { makeConfig, resolveConfig, parseAndValidateConfig }
+export { loadConfigRaw, makeConfig, resolveConfig, parseAndValidateConfig }
