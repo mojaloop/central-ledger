@@ -112,7 +112,7 @@
     "bignumber.js": "11.1.5",
     "blipp": "4.0.2",
     "commander": "15.1.0",
-    "cron": "4.4.2",
+    "cron": "5.0.0",
     "decimal.js": "10.6.0",
     "docdash": "2.0.2",
     "hapi-auth-bearer-token": "8.0.0",
