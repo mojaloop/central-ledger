@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [21.0.5](https://github.com/mojaloop/central-ledger/compare/v21.0.4...v21.0.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* **bulk:** send the bulk result to the payer and payee again ([#1335](https://github.com/mojaloop/central-ledger/issues/1335)) ([475c06a](https://github.com/mojaloop/central-ledger/commit/475c06a2660f87a012b24931a4004563b9a8f4a2)), closes [mojaloop/project#4664](https://github.com/mojaloop/project/issues/4664)
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([a76fb51](https://github.com/mojaloop/central-ledger/commit/a76fb51a6c5600aa63ac285b35b587f5b99e9f1e))
+
 ### [21.0.4](https://github.com/mojaloop/central-ledger/compare/v21.0.3...v21.0.4) (2026-12-16)
 
 
