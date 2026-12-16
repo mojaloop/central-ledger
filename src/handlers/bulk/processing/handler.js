@@ -318,8 +318,8 @@ const bulkProcessing = async (error, messages) => {
         const BulkTransferResultModel = BulkTransferModels.getBulkTransferResultModel()
         await (new BulkTransferResultModel(payerBulkResponse)).save()
         await (new BulkTransferResultModel(payeeBulkResponse)).save()
-        const payerParams = Util.clone(params)
-        const payeeParams = Util.clone(params)
+        const payerParams = { ...params, message: Util.clone(params.message) }
+        const payeeParams = { ...params, message: Util.clone(params.message) }
         let payerPayload
         let payeePayload
 
