@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [21.0.3](https://github.com/mojaloop/central-ledger/compare/v21.0.2...v21.0.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **position:** keep the error description in validation abort notifications ([#1328](https://github.com/mojaloop/central-ledger/issues/1328)) ([f2379c7](https://github.com/mojaloop/central-ledger/commit/f2379c743c2aec9cd89e192617015312973956dd)), closes [mojaloop/project#4603](https://github.com/mojaloop/project/issues/4603)
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([25d0502](https://github.com/mojaloop/central-ledger/commit/25d050230624c9253212416a6f9694ac5ca91017))
+
 ### [21.0.2](https://github.com/mojaloop/central-ledger/compare/v21.0.1...v21.0.2) (2026-12-16)
 
 
