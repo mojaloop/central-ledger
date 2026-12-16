@@ -189,6 +189,8 @@ export interface DatabaseConfig {
     user: string,
     password: string,
     database: string,
+    /** Extra driver options from DATABASE.ADDITIONAL_CONNECTION_OPTIONS, e.g. `ssl` */
+    [option: string]: unknown,
   },
   pool: {
     min: number,

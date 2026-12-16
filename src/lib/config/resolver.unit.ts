@@ -149,6 +149,42 @@ describe('lib/config/resolver', () => {
     assert.throws(() => parseAndValidateConfig(resolveConfig(raw)))
   })
 
+  it('passes DATABASE.ADDITIONAL_CONNECTION_OPTIONS to the database connection', () => {
+    // Arrange
+    const raw = copyConfigRaw()
+    raw.DATABASE.ADDITIONAL_CONNECTION_OPTIONS = { ssl: { rejectUnauthorized: true, ca: 'test-ca' } }
+
+    // Act
+    const resolved = resolveConfig(raw)
+
+    // Assert
+    assert.deepEqual(resolved.DATABASE?.connection?.ssl, { rejectUnauthorized: true, ca: 'test-ca' })
+    assert.equal(resolved.DATABASE?.connection?.host, raw.DATABASE.HOST)
+    assert.doesNotThrow(() => parseAndValidateConfig(resolved))
+  })
+
+  it('connects with only the standard options when DATABASE.ADDITIONAL_CONNECTION_OPTIONS is not set', () => {
+    // Arrange
+    const raw = copyConfigRaw()
+    delete raw.DATABASE.ADDITIONAL_CONNECTION_OPTIONS
+
+    // Act
+    const resolved = resolveConfig(raw)
+
+    // Assert
+    assert.deepEqual(Object.keys(resolved.DATABASE?.connection ?? {}).sort(), ['database', 'host', 'password', 'port', 'user'])
+    assert.doesNotThrow(() => parseAndValidateConfig(resolved))
+  })
+
+  it('throws if DATABASE.ADDITIONAL_CONNECTION_OPTIONS is not an object', () => {
+    // Arrange
+    const raw = copyConfigRaw()
+    raw.DATABASE.ADDITIONAL_CONNECTION_OPTIONS = 'ssl'
+
+    // Act & Assert
+    assert.throws(() => parseAndValidateConfig(resolveConfig(raw)))
+  })
+
   it('throws if LEDGER !== LEGACY', () => {
     // Arrange
     const resolved = resolveConfig(loadConfigRaw())
