@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [21.0.2](https://github.com/mojaloop/central-ledger/compare/v21.0.1...v21.0.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **config:** pass DATABASE.ADDITIONAL_CONNECTION_OPTIONS to the database connection ([#1333](https://github.com/mojaloop/central-ledger/issues/1333)) ([0f924a0](https://github.com/mojaloop/central-ledger/commit/0f924a0c544a7c98c37d2113e3570acbb075b792))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([aad5f15](https://github.com/mojaloop/central-ledger/commit/aad5f15f764ab45d874c5c41f007d2a0b59e86b0))
+
 ### [21.0.1](https://github.com/mojaloop/central-ledger/compare/v21.0.0...v21.0.1) (2026-12-15)
 
 
