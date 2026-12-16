@@ -16,6 +16,11 @@ reject: [
   "@mojaloop/central-services-shared",
   "@mojaloop/central-services-stream",
   "@mojaloop/database-lib",
+  # audit-ci 8.0.0 (2026-12-16) takes its configuration from the config file only and rejects every
+  # other CLI flag. CircleCI's Vulnerability check (mojaloop/build orb) runs
+  # `npm run audit:check -- -o json`, which 8.x refuses. Move to 8.x once the orb's job stops passing
+  # CLI flags, then remove this entry.
+  "audit-ci",
 
   # There's no real need to update the TigerBeetle client on a regular basis. It has no 
   # dependencies so there is no added security benefit from doing weekly updates.
