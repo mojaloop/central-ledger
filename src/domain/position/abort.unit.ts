@@ -252,3 +252,49 @@ describe('domain/position/abort: FX abort chains', () => {
     assert.strictEqual(result.followupMessages.length, 1)
   })
 })
+
+describe('domain/position/abort: validation aborts keep the reason in the notification', () => {
+  const validationError = (errorDescription: string) => ({ errorInformation: { errorCode: '3100', errorDescription } })
+
+  it('FX_ABORT_VALIDATION: the notification carries the incoming error description', async () => {
+    const commitRequestId = randomUUID()
+    const errorDescription = 'Generic validation error - Invalid FX fulfilment'
+    const binItem = buildChainBinItem(commitRequestId, Action.FX_ABORT_VALIDATION, [fxReleaseStep(commitRequestId, true)])
+    binItem.decodedPayload = validationError(errorDescription)
+
+    const result = await processChain([binItem], true, {}, { [commitRequestId]: 'RECEIVED_ERROR' })
+
+    assert.strictEqual(result.notifyMessages.length, 1, 'one notification')
+    const { message } = result.notifyMessages[0]
+    assert.strictEqual(message.content.payload.errorInformation.errorCode, '3100')
+    assert.strictEqual(message.content.payload.errorInformation.errorDescription, errorDescription)
+    assert.strictEqual(message.from, 'Hub', 'still sent from the hub')
+  })
+
+  it('ABORT_VALIDATION: the notification carries the incoming error description', async () => {
+    const transferId = randomUUID()
+    const errorDescription = 'Generic validation error - invalid fulfilment'
+    const binItem = buildAbortBinItem(transferId, Action.ABORT_VALIDATION)
+    binItem.decodedPayload = validationError(errorDescription)
+
+    const result = await processAbort([binItem], { [transferId]: 'RECEIVED_ERROR' })
+
+    assert.strictEqual(result.notifyMessages.length, 1, 'one notification')
+    const { message } = result.notifyMessages[0]
+    assert.strictEqual(message.content.payload.errorInformation.errorCode, '3100')
+    assert.strictEqual(message.content.payload.errorInformation.errorDescription, errorDescription)
+    assert.strictEqual(message.from, 'Hub', 'still sent from the hub')
+  })
+
+  it('falls back to a generic validation error when the message has no errorInformation', async () => {
+    const transferId = randomUUID()
+    const binItem = buildAbortBinItem(transferId, Action.ABORT_VALIDATION)
+    binItem.decodedPayload = {}
+
+    const result = await processAbort([binItem], { [transferId]: 'RECEIVED_ERROR' })
+
+    const { errorInformation } = result.notifyMessages[0].message.content.payload
+    assert.strictEqual(errorInformation.errorCode, '3100')
+    assert.strictEqual(errorInformation.errorDescription, 'Generic validation error')
+  })
+})
