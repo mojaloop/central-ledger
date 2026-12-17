@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [21.0.6](https://github.com/mojaloop/central-ledger/compare/v21.0.5...v21.0.6) (2026-12-17)
+
+
+### Bug Fixes
+
+* **settlement:** register the enums server method in the settlement routes plugin ([#1336](https://github.com/mojaloop/central-ledger/issues/1336)) ([0b57d07](https://github.com/mojaloop/central-ledger/commit/0b57d074d7a567be9fac8141654062d6ffa2dace)), closes [mojaloop/project#4634](https://github.com/mojaloop/project/issues/4634)
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([b8afdf9](https://github.com/mojaloop/central-ledger/commit/b8afdf9df18a392280f014247b26377fccd819c9))
+
 ### [21.0.5](https://github.com/mojaloop/central-ledger/compare/v21.0.4...v21.0.5) (2026-12-16)
 
 
