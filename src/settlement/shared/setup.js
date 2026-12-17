@@ -34,17 +34,12 @@
 
 const Config = require('../../lib/config')
 const Db = require('../lib/db')
-const Enums = require('../models/lib/enums')
 const ErrorHandling = require('@mojaloop/central-services-error-handling')
 const ErrorHandler = require('@mojaloop/central-services-error-handling')
 const Hapi = require('@hapi/hapi')
 const { logger } = require('../shared/logger')
 const Plugins = require('./plugins')
 const RegisterHandlers = require('../handlers/register')
-
-const getEnums = (id) => {
-  return Enums[id]()
-}
 
 async function connectDatabase () {
   logger.debug(`Connecting to DB ${JSON.stringify(Config.DATABASE)}`)
@@ -68,32 +63,9 @@ const createServer = async function (port, modules) {
           parse: true,
           output: 'stream'
         }
-      },
-      cache: [
-        {
-          provider: {
-            constructor: require('@hapi/catbox-memory').Engine,
-            options: {
-              partition: 'cache'
-            }
-          },
-          name: 'memCache'
-        }
-      ]
-    })
-    await connectDatabase()
-
-    server.method({
-      name: 'enums',
-      method: getEnums,
-      options: {
-        cache: {
-          cache: 'memCache',
-          expiresIn: 20 * 1000,
-          generateTimeout: 30 * 1000
-        }
       }
     })
+    await connectDatabase()
 
     server.ext([
       {
@@ -217,8 +189,5 @@ const initialize = async function (options = { modules: [], runHandlers: false, 
 
 module.exports = {
   initialize,
-  createServer,
-  __testonly__: {
-    getEnums
-  }
+  createServer
 }

@@ -31,6 +31,7 @@
 const OpenapiBackend = require('@mojaloop/central-services-shared').Util.OpenapiBackend
 const Path = require('path')
 const Handlers = require('./handlers')
+const Enums = require('../models/lib/enums')
 const { getBasePath, handleRequest, assertHandlersRegistered } = require('./openapiRouting')
 
 /**
@@ -168,6 +169,16 @@ module.exports = {
   plugin: {
     name: 'settlement api routes',
     register: async function (server) {
+      server.method({
+        name: 'enums',
+        method: (id) => Enums[id](),
+        options: {
+          cache: {
+            expiresIn: 20 * 1000,
+            generateTimeout: 30 * 1000
+          }
+        }
+      })
       const api = await OpenapiBackend.initialise(Path.resolve(process.cwd(), 'src/settlement/interface/swagger.json'), Handlers)
       assertHandlersRegistered(api)
       server.route(APIRoutes(api))

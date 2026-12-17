@@ -44,7 +44,6 @@ Test('Server Setup', async setupTest => {
   let HapiOpenAPIStub
   let PathStub
   let DbStub
-  let EnumsStub
   let ConfigStub
   let EngineStub
   let SetupProxy
@@ -97,7 +96,6 @@ Test('Server Setup', async setupTest => {
       }
       HapiOpenAPIStub = sandbox.stub()
       PathStub = Path
-      EnumsStub = [sandbox.stub()]
       ConfigStub = Config
       EngineStub = sandbox.stub()
 
@@ -107,7 +105,6 @@ Test('Server Setup', async setupTest => {
         'hapi-openapi': HapiOpenAPIStub,
         path: PathStub,
         '../lib/db': DbStub,
-        '../models/lib/enums': EnumsStub,
         '../../lib/config': ConfigStub
       })
     } catch (err) {
@@ -141,7 +138,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': ConfigStub
           })
 
@@ -151,7 +147,7 @@ Test('Server Setup', async setupTest => {
           test.ok(HapiStubThrowError.Server.calledOnce, 'Hapi.Server called once')
           test.ok(DbStub.connect.calledOnce, 'Db.connect called once')
           test.equal(serverStub.register.callCount, 7, 'server.register called 7 times')
-          test.ok(serverStub.method.calledOnce, 'server.method called once')
+          test.notOk(serverStub.method.called, 'server.method not called; the settlement routes register enums')
           test.ok(serverStub.start.calledOnce, 'server.start called once')
           test.notOk(serverStub.plugins.openapi.setHost.called, 'setHost not used by OpenapiBackend routing')
           test.ok(serverStub.ext.calledOnce, 'server.ext called once')
@@ -180,7 +176,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': ConfigStub
           })
 
@@ -190,7 +185,7 @@ Test('Server Setup', async setupTest => {
           test.ok(HapiStubThrowError.Server.calledOnce, 'Hapi.Server called once')
           test.ok(DbStub.connect.calledOnce, 'Db.connect called once')
           test.equal(serverStub.register.callCount, 7, 'server.register called 7 times')
-          test.ok(serverStub.method.calledOnce, 'server.method called once')
+          test.notOk(serverStub.method.called, 'server.method not called; the settlement routes register enums')
           test.ok(serverStub.start.calledOnce, 'server.start called once')
           test.notOk(serverStub.plugins.openapi.setHost.called, 'setHost not used by OpenapiBackend routing')
           test.end()
@@ -220,7 +215,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': Config2Stub
           })
 
@@ -252,7 +246,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': ConfigStub,
             '@hapi/hapi': HapiStubThrowError
           })
@@ -301,7 +294,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': ConfigStub
           })
 
@@ -344,7 +336,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': ConfigStub
           })
 
@@ -387,7 +378,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': ConfigStub
           })
 
@@ -430,7 +420,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': ConfigStub
           })
 
@@ -463,7 +452,6 @@ Test('Server Setup', async setupTest => {
             'hapi-openapi': HapiOpenAPIStub,
             path: PathStub,
             '../lib/db': DbStub,
-            '../models/lib/enums': EnumsStub,
             '../../lib/config': ConfigStub
           })
 
@@ -487,18 +475,6 @@ Test('Server Setup', async setupTest => {
           test.fail('Should have thrown.')
         } catch (err) {
           test.pass()
-          test.end()
-        }
-      })
-
-      await initTest.test('invoke server method enums', async test => {
-        try {
-          await SetupProxy.__testonly__.getEnums(0)
-          test.ok(EnumsStub[0].withArgs().calledOnce)
-          test.end()
-        } catch (err) {
-          logger.error(`init failed with error - ${err}`)
-          test.fail()
           test.end()
         }
       })
