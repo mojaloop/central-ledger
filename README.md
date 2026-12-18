@@ -279,6 +279,50 @@ What it cannot show:
   stages one, and a deadlock that outlasts `DEADLOCK.RETRIES`. The unit tests of the settlement facade
   cover those, with transactions that fail with the deadlock error of the database driver.
 
+#### FX: the currency of a determining transfer
+
+[`src/handlers/transfers/fx-determining-transfer-currency.int.ts`](./src/handlers/transfers/fx-determining-transfer-currency.int.ts)
+checks that the determining transfer of a payer-side conversion is in the conversion's target currency. The transfer
+is paid out of the conversion: its prepare reserves the FXP's position in that currency, and its commit credits the
+payee in it. A transfer in another currency is refused at prepare, and nothing moves.
+
+It runs the real prepare, fulfil and batch position handlers against the harness database and Kafka.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant T as Test
+    participant H as Transfer handlers<br/>(prepare, position, fulfil)
+    participant DB as MariaDB
+    participant K as topic-notification-event
+
+    Note over T,DB: Setup: hub accounts and a DEFERRED / NET / MULTILATERAL model for BWP and for USD, and a payer, an FXP and a payee, each with BWP and USD accounts
+
+    T->>H: the payer converts 100 BWP into 100 USD with the FXP, which fulfils the conversion
+    T->>H: the payer prepares the determining transfer, 100 USD to the payee
+    T->>H: the payee commits it
+    H->>DB: transfer and conversion COMMITTED
+    T->>DB: assert positions: payer +100 BWP, FXP -100 BWP and +100 USD, payee -100 USD
+
+    T->>H: the payer converts 60 BWP into 60 USD with the FXP, which fulfils the conversion
+    T->>H: the payer prepares the determining transfer, 60 BWP to the payee
+    H-->>K: error 3100, the transfer currency is not the conversion's target currency
+    H->>DB: transfer INVALID
+    T->>DB: assert that this was the only message, the conversion is still RECEIVED_FULFIL_DEPENDENT, and no position moved
+    T->>H: the payee commits the transfer
+    H-->>K: error 3100, non-RESERVED transfer state
+    T->>DB: assert the transfer is still INVALID and no position moved
+```
+
+Run it on its own with:
+
+```bash
+node --test --require ts-node/register src/handlers/transfers/fx-determining-transfer-currency.int.ts
+```
+
+In CI it runs with every other `.int.ts` file in CircleCI's `Integration tests` job, through
+`npm run test:integration`.
+
 ### Running Functional Tests
 
 If you want to run functional tests locally utilizing the [ml-core-test-harness](https://github.com/mojaloop/ml-core-test-harness), you can run the following commands:
