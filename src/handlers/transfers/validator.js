@@ -246,6 +246,12 @@ const validatePrepare = async (payload, headers, isFx = false, determiningTransf
           validationPassed = false
           return { validationPassed, reasons }
         }
+        // It is paid in the conversion's target currency, so it must be a transfer in that currency.
+        if (fxTransferRecord.targetCurrency !== payload.amount.currency) {
+          reasons.push('Transfer currency should match the target currency of the related FX Transfer')
+          validationPassed = false
+          return { validationPassed, reasons }
+        }
         // Check the transfer state of commitRequestId
         const latestFxTransferStateChange = await FxTransferStateChangeModel.getByCommitRequestId(watchListRecord.commitRequestId)
         if (latestFxTransferStateChange.transferStateId !== Enum.Transfers.TransferInternalState.RECEIVED_FULFIL_DEPENDENT) {
