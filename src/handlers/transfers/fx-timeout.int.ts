@@ -280,4 +280,74 @@ describe('handlers/fx-timeout', () => {
     const positionFxpUsdPostTimeout = await ApiHelpers.getPositionAccount('fxp_a', 'USD')
     assertPositionDiff('payer', positionFxpUsdPre, positionFxpUsdPostTimeout, { posted: 0 })
   })
+
+  it('does not expire a conversion whose transfer was fulfilled in time, and the held commit completes both.', async () => {
+    const [commitRequestId, transferId] = ['8000003', '9000003']
+    const payerBwpPre = await ApiHelpers.getPositionAccount('dfsp_a', 'BWP')
+    const fxpBwpPre = await ApiHelpers.getPositionAccount('fxp_a', 'BWP')
+    const fxpUsdPre = await ApiHelpers.getPositionAccount('fxp_a', 'USD')
+    const payeeUsdPre = await ApiHelpers.getPositionAccount('dfsp_b', 'USD')
+
+    // Conversion expires soon (E1); the transfer much later (E2 > E1), as the SDK does.
+    const forex = ApiHelpers.buildForex()
+      .deps(harness, TransferHandler)
+      .commitRequestId(commitRequestId)
+      .determiningTransferId(transferId)
+      .parties('dfsp_a', 'fxp_a')
+      .amountSource('100.00', 'BWP')
+      .amountTarget('10.00', 'USD')
+      .expiry(1)
+      .build()
+    await forex.prepare()
+    // A sweep runs while the conversion is RESERVED, so the conversion is registered for its own expiry.
+    await TimeoutHandler.timeout()
+    await forex.fulfil()
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'RECEIVED_FULFIL_DEPENDENT')
+
+    const payment = ApiHelpers.buildPayment()
+      .deps(harness, TransferHandler)
+      .parties('dfsp_a', 'dfsp_b')
+      .transferId(transferId)
+      .amount('10.00', 'USD')
+      .expiry(60)
+      .fx(commitRequestId)
+      .build()
+    await payment.prepare()
+
+    // The payee fulfils on time; its commit position message is held, as by a lagging position handler.
+    harness.skipNextPositionMessage(transferId)
+    let mark = harness.redpandaMark()
+    await TransferHandler.fulfil(null, payment.buildMessageFulfil('COMMITTED'))
+    await harness.redpandaDrain(mark, 1)
+    const [commitMessage] = harness.spoolLast(1)
+    assert.equal(commitMessage.valueParsed.metadata.event.action, 'commit')
+    assert.equal((await TransferFacade.getById(transferId)).transferState, 'RECEIVED_FULFIL')
+
+    // The conversion's expiry passes: the sweep leaves it alone, as its transfer is fulfilled.
+    await sleepSeconds(10)
+    mark = harness.redpandaMark()
+    await TimeoutHandler.timeout()
+    await sleepSeconds(2)
+    assert.equal(harness.redpandaMark(), mark, 'the sweep sent nothing')
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'RECEIVED_FULFIL_DEPENDENT', 'the conversion is not expired')
+    assertPositionDiff('payer', payerBwpPre, await ApiHelpers.getPositionAccount('dfsp_a', 'BWP'), { posted: 100 })
+
+    // The position handler catches up with the held commit.
+    mark = harness.redpandaMark()
+    await PositionBatchHandler.positions(null, [{ ...commitMessage, value: structuredClone(commitMessage.valueParsed) }])
+    // The chain's follow-up position message, the conversion's commit notification, and the transfer's.
+    await harness.redpandaDrain(mark, 3)
+    const messages = harness.spoolLast(3)
+
+    assert.equal((await TransferFacade.getById(transferId)).transferState, 'COMMITTED')
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'COMMITTED')
+    const fxNotification = messages.find(m => m.valueParsed.content.uriParams?.id === commitRequestId)
+    assert(fxNotification, 'the FXP is notified')
+    assert.equal(fxNotification.valueParsed.to, 'fxp_a')
+    assert.equal(fxNotification.valueParsed.content.payload.conversionState, 'COMMITTED')
+    assertPositionDiff('payer', payerBwpPre, await ApiHelpers.getPositionAccount('dfsp_a', 'BWP'), { posted: 100 })
+    assertPositionDiff('payee', fxpBwpPre, await ApiHelpers.getPositionAccount('fxp_a', 'BWP'), { posted: -100 })
+    assertPositionDiff('payer', fxpUsdPre, await ApiHelpers.getPositionAccount('fxp_a', 'USD'), { posted: 10 })
+    assertPositionDiff('payee', payeeUsdPre, await ApiHelpers.getPositionAccount('dfsp_b', 'USD'), { posted: -10 })
+  })
 })
