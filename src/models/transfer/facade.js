@@ -793,6 +793,18 @@ const _processFxTimeoutEntries = async (knex, trx, transactionTimestamp) => {
         .innerJoin('fxTransferStateChange AS ftsc', 'ftsc.fxTransferStateChangeId', 'fts.maxFxTransferStateChangeId')
         .where('ftt.expirationDate', '<', transactionTimestamp)
         .andWhere('ftsc.transferStateId', `${Enum.Transfers.TransferInternalState.RECEIVED_FULFIL_DEPENDENT}`)
+        // The payee fulfilled the determining transfer in time: its commit chain completes the conversion.
+        .whereNotExists(function () {
+          this.from('fxTransfer AS ft')
+            .innerJoin('transferStateChange AS tsc', 'tsc.transferId', 'ft.determiningTransferId')
+            .whereRaw('ft.commitRequestId = ftt.commitRequestId')
+            .whereRaw('tsc.transferStateChangeId = (SELECT MAX(tsc2.transferStateChangeId) FROM transferStateChange AS tsc2 WHERE tsc2.transferId = ft.determiningTransferId)')
+            .whereIn('tsc.transferStateId', [
+              `${Enum.Transfers.TransferInternalState.RECEIVED_FULFIL}`,
+              `${Enum.Transfers.TransferState.COMMITTED}`
+            ])
+            .select(knex.raw('1'))
+        })
         .select('ftt.commitRequestId', knex.raw('?', Enum.Transfers.TransferInternalState.RESERVED_TIMEOUT), knex.raw('?', 'Marked for expiration by Timeout Handler'))
     })
 }
