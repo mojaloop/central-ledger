@@ -31,6 +31,7 @@ import * as ApiHelpers from '../../testing/api-helpers'
 import assert from "node:assert"
 import { assertPositionDiff, sleepSeconds } from "../../testing/util"
 import TimeoutHandler from '../timeouts/handler'
+import Db from '../../lib/db'
 
 const harness = Harness.getInstance()
 let PrepareHandler: any
@@ -349,5 +350,37 @@ describe('handlers/fx-timeout', () => {
     assertPositionDiff('payee', fxpBwpPre, await ApiHelpers.getPositionAccount('fxp_a', 'BWP'), { posted: -100 })
     assertPositionDiff('payer', fxpUsdPre, await ApiHelpers.getPositionAccount('fxp_a', 'USD'), { posted: 10 })
     assertPositionDiff('payee', payeeUsdPre, await ApiHelpers.getPositionAccount('dfsp_b', 'USD'), { posted: -10 })
+  })
+
+  const countRegistered = async (commitRequestIds: Array<string>) =>
+    Number((await Db.getKnex()('fxTransferTimeout').whereIn('commitRequestId', commitRequestIds).count({ count: '*' }))[0].count)
+
+  const buildConversion = (commitRequestId: string, determiningTransferId: string) => ApiHelpers.buildForex()
+    .deps(harness, TransferHandler)
+    .commitRequestId(commitRequestId)
+    .determiningTransferId(determiningTransferId)
+    .parties('dfsp_a', 'fxp_a')
+    .amountSource('100.00', 'BWP')
+    .amountTarget('10.00', 'USD')
+    .expiry(60)
+    .build()
+
+  it('registers a second conversion of a transfer whose first conversion is already registered.', async () => {
+    await buildConversion('8000006', '9000006').prepare()
+    await TimeoutHandler.timeout()
+    assert.equal(await countRegistered(['8000006']), 1)
+
+    await buildConversion('8000007', '9000006').prepare()
+    await assert.doesNotReject(TimeoutHandler.timeout(), 'the sweep does not fail')
+    assert.equal(await countRegistered(['8000006', '8000007']), 2, 'each conversion registered once')
+  })
+
+  it('registers two conversions of one transfer that are reserved between two sweeps.', async () => {
+    await TimeoutHandler.timeout()
+    await buildConversion('8000004', '9000004').prepare()
+    await buildConversion('8000005', '9000004').prepare()
+
+    await assert.doesNotReject(TimeoutHandler.timeout(), 'the sweep does not fail')
+    assert.equal(await countRegistered(['8000004', '8000005']), 2, 'each conversion registered once')
   })
 })

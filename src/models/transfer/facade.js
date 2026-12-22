@@ -1058,8 +1058,13 @@ const timeoutExpireReserved = async (segmentId, intervalMin, intervalMax, fxSegm
                 `${Enum.Transfers.TransferInternalState.RECEIVED_PREPARE}`,
                 `${Enum.Transfers.TransferState.RESERVED}`
               ])
-              .select('ft1.commitRequestId', 'ft.expirationDate') // Passing expiration date of the timed out fxTransfer for all related fxTransfers
+              // Each related fxTransfer once, with the earliest expiration of the new fxTransfers it relates to
+              .groupBy('ft1.commitRequestId')
+              .select('ft1.commitRequestId', knex.raw('MIN(??)', ['ft.expirationDate']))
           })
+          // A related fxTransfer may already be registered: keep its registration
+          .onConflict('commitRequestId')
+          .merge({ expirationDate: knex.raw('??', ['fxTransferTimeout.expirationDate']) })
 
         await _processTimeoutEntries(knex, trx, transactionTimestamp)
         await _processFxTimeoutEntries(knex, trx, transactionTimestamp)
