@@ -393,4 +393,98 @@ describe('handlers/fx-timeout', () => {
     assert.equal(await registeredExpiry('8000004'), earlier, 'the earlier expiry')
     assert.equal(await registeredExpiry('8000005'), earlier, 'the earlier expiry, for both')
   })
+
+  const buildTransferFor = (transferId: string, commitRequestId: string, expirySeconds: number) => ApiHelpers.buildPayment()
+    .deps(harness, TransferHandler)
+    .parties('dfsp_a', 'dfsp_b')
+    .transferId(transferId)
+    .amount('10.00', 'USD')
+    .expiry(expirySeconds)
+    .fx(commitRequestId)
+    .build()
+
+  const assertExpiryNotified = (messages: Array<any>, to: string) => {
+    const notification = messages.find(m => m.topic === 'topic-notification-event')
+    assert(notification, 'a notification is sent')
+    assert.equal(notification.valueParsed.to, to)
+    assert.equal(notification.valueParsed.content.payload.errorInformation.errorCode, '3303', 'transfer expired')
+  }
+
+  it('expires a fulfilled conversion whose transfer never arrives, when no sweep ran while it was reserved.', async () => {
+    const commitRequestId = '8000008'
+    const payerBwpPre = await ApiHelpers.getPositionAccount('dfsp_a', 'BWP')
+    const forex = buildConversion(commitRequestId, '9000008', 1)
+    await forex.prepare()
+    await forex.fulfil()
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'RECEIVED_FULFIL_DEPENDENT')
+
+    await sleepSeconds(10)
+    await TimeoutHandler.timeout()
+    assertExpiryNotified(await harness.drainMessages(2, commitRequestId), 'dfsp_a')
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'EXPIRED_RESERVED')
+    assertPositionDiff('payer', payerBwpPre, await ApiHelpers.getPositionAccount('dfsp_a', 'BWP'), { posted: 0 })
+  })
+
+  it('expires an accepted conversion with no transfer at its own expiry, when a sweep ran before the acceptance.', async () => {
+    const commitRequestId = '8000011'
+    const payerBwpPre = await ApiHelpers.getPositionAccount('dfsp_a', 'BWP')
+    const forex = buildConversion(commitRequestId, '9000011', 1)
+    await forex.prepare()
+    await TimeoutHandler.timeout()
+    await forex.fulfil()
+
+    await sleepSeconds(10)
+    await TimeoutHandler.timeout()
+    assertExpiryNotified(await harness.drainMessages(2, commitRequestId), 'dfsp_a')
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'EXPIRED_RESERVED')
+    assertPositionDiff('payer', payerBwpPre, await ApiHelpers.getPositionAccount('dfsp_a', 'BWP'), { posted: 0 })
+  })
+
+  for (const sweepBeforeAcceptance of [true, false]) {
+    it(`expires an accepted conversion and its reserved transfer at the conversion's expiry, ${sweepBeforeAcceptance ? 'when a sweep ran' : 'when no sweep ran'} before the acceptance.`, async () => {
+      const [commitRequestId, transferId] = sweepBeforeAcceptance ? ['8000012', '9000012'] : ['8000013', '9000013']
+      const payerBwpPre = await ApiHelpers.getPositionAccount('dfsp_a', 'BWP')
+      const fxpUsdPre = await ApiHelpers.getPositionAccount('fxp_a', 'USD')
+      const forex = buildConversion(commitRequestId, transferId, 1)
+      await forex.prepare()
+      if (sweepBeforeAcceptance) await TimeoutHandler.timeout()
+      await forex.fulfil()
+      await buildTransferFor(transferId, commitRequestId, 60).prepare()
+
+      await sleepSeconds(10)
+      await TimeoutHandler.timeout()
+      assert.notEqual((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'RECEIVED_FULFIL_DEPENDENT', 'the conversion is expired at its own expiry')
+      assertExpiryNotified(await harness.drainMessages(2, commitRequestId), 'dfsp_a')
+      assertExpiryNotified(await harness.drainMessages(2, transferId), 'dfsp_a')
+      assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'EXPIRED_RESERVED')
+      assert.equal((await TransferFacade.getById(transferId)).transferState, 'EXPIRED_RESERVED')
+      assertPositionDiff('payer', payerBwpPre, await ApiHelpers.getPositionAccount('dfsp_a', 'BWP'), { posted: 0 })
+      assertPositionDiff('payer', fxpUsdPre, await ApiHelpers.getPositionAccount('fxp_a', 'USD'), { posted: 0 })
+    })
+  }
+
+  it('does not expire an accepted conversion whose transfer was fulfilled in time, when no sweep ran before the acceptance.', async () => {
+    const [commitRequestId, transferId] = ['8000014', '9000014']
+    const forex = buildConversion(commitRequestId, transferId, 1)
+    await forex.prepare()
+    await forex.fulfil()
+    const payment = buildTransferFor(transferId, commitRequestId, 60)
+    await payment.prepare()
+
+    harness.skipNextPositionMessage(transferId)
+    let mark = harness.redpandaMark()
+    await TransferHandler.fulfil(null, payment.buildMessageFulfil('COMMITTED'))
+    await harness.redpandaDrain(mark, 1)
+    const [commitMessage] = harness.spoolLast(1)
+
+    await sleepSeconds(10)
+    await TimeoutHandler.timeout()
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'RECEIVED_FULFIL_DEPENDENT', 'the conversion is not expired')
+
+    mark = harness.redpandaMark()
+    await PositionBatchHandler.positions(null, [{ ...commitMessage, value: structuredClone(commitMessage.valueParsed) }])
+    await harness.redpandaDrain(mark, 3)
+    assert.equal((await TransferFacade.getById(transferId)).transferState, 'COMMITTED')
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'COMMITTED')
+  })
 })

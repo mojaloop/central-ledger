@@ -1054,9 +1054,11 @@ const timeoutExpireReserved = async (segmentId, intervalMin, intervalMax, fxSegm
               .leftJoin('fxTransferTimeout AS ftt', 'ftt.commitRequestId', 'ft.commitRequestId')
               .leftJoin('fxTransfer AS ft1', 'ft1.determiningTransferId', 'ft.determiningTransferId')
               .whereNull('ftt.commitRequestId')
+              // RECEIVED_FULFIL_DEPENDENT too: the FXP may accept before any sweep sees the fxTransfer, and its expiry still ends the payment.
               .whereIn('ftsc.transferStateId', [
                 `${Enum.Transfers.TransferInternalState.RECEIVED_PREPARE}`,
-                `${Enum.Transfers.TransferState.RESERVED}`
+                `${Enum.Transfers.TransferState.RESERVED}`,
+                `${Enum.Transfers.TransferInternalState.RECEIVED_FULFIL_DEPENDENT}`
               ])
               // Each related fxTransfer once, with the earliest expiration of the new fxTransfers it relates to
               .groupBy('ft1.commitRequestId')
