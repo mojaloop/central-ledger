@@ -31,6 +31,7 @@ import * as ApiHelpers from '../../testing/api-helpers'
 import assert from "node:assert"
 import { assertPositionDiff, sleepSeconds } from "../../testing/util"
 import TimeoutHandler from '../timeouts/handler'
+import Db from '../../lib/db'
 
 const harness = Harness.getInstance()
 let PrepareHandler: any
@@ -349,5 +350,47 @@ describe('handlers/fx-timeout', () => {
     assertPositionDiff('payee', fxpBwpPre, await ApiHelpers.getPositionAccount('fxp_a', 'BWP'), { posted: -100 })
     assertPositionDiff('payer', fxpUsdPre, await ApiHelpers.getPositionAccount('fxp_a', 'USD'), { posted: 10 })
     assertPositionDiff('payee', payeeUsdPre, await ApiHelpers.getPositionAccount('dfsp_b', 'USD'), { posted: -10 })
+  })
+
+  const countRegistered = async (commitRequestIds: Array<string>) =>
+    Number((await Db.getKnex()('fxTransferTimeout').whereIn('commitRequestId', commitRequestIds).count({ count: '*' }))[0].count)
+  const registeredExpiry = async (commitRequestId: string) =>
+    (await Db.getKnex()('fxTransferTimeout').where({ commitRequestId }).first('expirationDate')).expirationDate.getTime()
+  const conversionExpiry = async (commitRequestId: string) =>
+    (await Db.getKnex()('fxTransfer').where({ commitRequestId }).first('expirationDate')).expirationDate.getTime()
+
+  const buildConversion = (commitRequestId: string, determiningTransferId: string, expirySeconds: number) => ApiHelpers.buildForex()
+    .deps(harness, TransferHandler)
+    .commitRequestId(commitRequestId)
+    .determiningTransferId(determiningTransferId)
+    .parties('dfsp_a', 'fxp_a')
+    .amountSource('100.00', 'BWP')
+    .amountTarget('10.00', 'USD')
+    .expiry(expirySeconds)
+    .build()
+
+  it('registers a second conversion of a transfer whose first conversion is already registered.', async () => {
+    await buildConversion('8000006', '9000006', 60).prepare()
+    await TimeoutHandler.timeout()
+    assert.equal(await countRegistered(['8000006']), 1)
+    const firstRegistration = await registeredExpiry('8000006')
+
+    await buildConversion('8000007', '9000006', 120).prepare()
+    await assert.doesNotReject(TimeoutHandler.timeout(), 'the sweep does not fail')
+    assert.equal(await countRegistered(['8000006', '8000007']), 2, 'each conversion registered once')
+    assert.equal(await registeredExpiry('8000006'), firstRegistration, 'the existing registration is kept')
+    assert.equal(await registeredExpiry('8000007'), await conversionExpiry('8000007'), 'the new conversion has its own expiry')
+  })
+
+  it('registers two conversions of one transfer that are reserved between two sweeps.', async () => {
+    await TimeoutHandler.timeout()
+    await buildConversion('8000004', '9000004', 120).prepare()
+    await buildConversion('8000005', '9000004', 60).prepare()
+
+    await assert.doesNotReject(TimeoutHandler.timeout(), 'the sweep does not fail')
+    assert.equal(await countRegistered(['8000004', '8000005']), 2, 'each conversion registered once')
+    const earlier = await conversionExpiry('8000005')
+    assert.equal(await registeredExpiry('8000004'), earlier, 'the earlier expiry')
+    assert.equal(await registeredExpiry('8000005'), earlier, 'the earlier expiry, for both')
   })
 })
