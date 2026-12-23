@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [21.0.8](https://github.com/mojaloop/central-ledger/compare/v21.0.7...v21.0.8) (2026-12-23)
+
+
+### Bug Fixes
+
+* **timeouts:** don't expire a FX conversion whose transfer was fulfilled in time ([#1338](https://github.com/mojaloop/central-ledger/issues/1338)) ([2f18fff](https://github.com/mojaloop/central-ledger/commit/2f18fff568d4ed70046b733a0ee637e7c20d551b))
+* **timeouts:** register each fxTransfer for expiry once ([#1340](https://github.com/mojaloop/central-ledger/issues/1340)) ([5a157e5](https://github.com/mojaloop/central-ledger/commit/5a157e5f8107527423019745f2fa1e215255b1e1))
+
+
+### Chore
+
+* **sbom:** update sbom [skip ci] ([8431767](https://github.com/mojaloop/central-ledger/commit/8431767213dff802e4823c3668b519e814935de7))
+
 ### [21.0.7](https://github.com/mojaloop/central-ledger/compare/v21.0.6...v21.0.7) (2026-12-18)
 
 
