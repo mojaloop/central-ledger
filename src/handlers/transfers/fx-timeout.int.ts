@@ -393,4 +393,19 @@ describe('handlers/fx-timeout', () => {
     assert.equal(await registeredExpiry('8000004'), earlier, 'the earlier expiry')
     assert.equal(await registeredExpiry('8000005'), earlier, 'the earlier expiry, for both')
   })
+
+  it('expires a fulfilled conversion whose transfer never arrives, when no sweep ran while it was reserved.', async () => {
+    const commitRequestId = '8000008'
+    const payerBwpPre = await ApiHelpers.getPositionAccount('dfsp_a', 'BWP')
+    const forex = buildConversion(commitRequestId, '9000008', 1)
+    await forex.prepare()
+    await forex.fulfil()
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'RECEIVED_FULFIL_DEPENDENT')
+
+    await sleepSeconds(10)
+    await TimeoutHandler.timeout()
+    await harness.drainMessages(2, commitRequestId)
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'EXPIRED_RESERVED')
+    assertPositionDiff('payer', payerBwpPre, await ApiHelpers.getPositionAccount('dfsp_a', 'BWP'), { posted: 0 })
+  })
 })

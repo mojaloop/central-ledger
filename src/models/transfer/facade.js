@@ -1054,10 +1054,19 @@ const timeoutExpireReserved = async (segmentId, intervalMin, intervalMax, fxSegm
               .leftJoin('fxTransferTimeout AS ftt', 'ftt.commitRequestId', 'ft.commitRequestId')
               .leftJoin('fxTransfer AS ft1', 'ft1.determiningTransferId', 'ft.determiningTransferId')
               .whereNull('ftt.commitRequestId')
-              .whereIn('ftsc.transferStateId', [
-                `${Enum.Transfers.TransferInternalState.RECEIVED_PREPARE}`,
-                `${Enum.Transfers.TransferState.RESERVED}`
-              ])
+              .where(function () {
+                this.whereIn('ftsc.transferStateId', [
+                  `${Enum.Transfers.TransferInternalState.RECEIVED_PREPARE}`,
+                  `${Enum.Transfers.TransferState.RESERVED}`
+                ])
+                  // Accepted by the FXP (RECEIVED_FULFIL_DEPENDENT) before any sweep registered it, with no transfer yet: register it here, or it never expires.
+                  .orWhere(function () {
+                    this.where('ftsc.transferStateId', `${Enum.Transfers.TransferInternalState.RECEIVED_FULFIL_DEPENDENT}`)
+                      .whereNotExists(function () {
+                        this.from('transfer AS t').whereRaw('t.transferId = ft.determiningTransferId').select(knex.raw('1'))
+                      })
+                  })
+              })
               // Each related fxTransfer once, with the earliest expiration of the new fxTransfers it relates to
               .groupBy('ft1.commitRequestId')
               .select('ft1.commitRequestId', knex.raw('MIN(??)', ['ft.expirationDate']))
