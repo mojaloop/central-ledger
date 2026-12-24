@@ -50,13 +50,15 @@ const Service = require('../../../../src/domain/participant/index')
 
 Test('Participant service', async (participantTest) => {
   let sandbox
+  // getByName compares the fixtures with what the stubs return, created date included: one date for both.
+  const createdDate = new Date()
   const participantFixtures = [
     {
       participantId: 0,
       name: 'fsp1',
       currency: 'USD',
       isActive: 1,
-      createdDate: new Date(),
+      createdDate,
       isProxy: 0
     },
     {
@@ -64,7 +66,7 @@ Test('Participant service', async (participantTest) => {
       name: 'fsp2',
       currency: 'EUR',
       isActive: 1,
-      createdDate: new Date(),
+      createdDate,
       isProxy: 0
     }
 
@@ -75,7 +77,7 @@ Test('Participant service', async (participantTest) => {
       name: 'fsp1',
       currency: 'USD',
       isActive: 1,
-      createdDate: new Date(),
+      createdDate,
       currencyList: ['USD'],
       isProxy: 0
     },
@@ -84,7 +86,7 @@ Test('Participant service', async (participantTest) => {
       name: 'fsp2',
       currency: 'EUR',
       isActive: 1,
-      createdDate: new Date(),
+      createdDate,
       currencyList: ['EUR'],
       isProxy: 0
     }
