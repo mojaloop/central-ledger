@@ -24,6 +24,7 @@
 
  * Georgi Georgiev <georgi.georgiev@modusbox.com>
  * Shashikant Hirugade <shashikant.hirugade@modusbox.com>
+ - Kanaiya Thacker <24607759+kanaiyathacker1980@users.noreply.github.com> [Assisted by Claude Opus 5.6]
 
  --------------
  ******/
@@ -526,6 +527,13 @@ Test('Timeout handler', TimeoutHandlerTest => {
       const result = await TimeoutHandlerProxy.timeout()
 
       test.equal(Utility.produceGeneralMessage.callCount, 2, '2 forwarded messages were produced')
+      const [transferCall, fxTransferCall] = Utility.produceGeneralMessage.args.map(([, , , action, message]) => ({
+        id: message.id,
+        action,
+        metadataAction: message.metadata.event.action
+      }))
+      test.deepEqual(transferCall, { id: transferForwardedListMock[0].transferId, action: 'get', metadataAction: 'get' })
+      test.deepEqual(fxTransferCall, { id: fxTransferForwardedListMock[0].commitRequestId, action: 'fx-get', metadataAction: 'fx-get' })
       test.ok(TimeoutService.incrementForwardedAttemptCount.calledTwice, 'Attempt count incremented twice')
       test.deepEqual(result.transferForwardedList, transferForwardedListMock)
       test.deepEqual(result.fxTransferForwardedList, fxTransferForwardedListMock)

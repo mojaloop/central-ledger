@@ -23,6 +23,7 @@
  - Name Surname <name.surname@mojaloop.io>
 
 * Kevin Leyow <kevin.leyow@infitx.com>
+ - Kanaiya Thacker <24607759+kanaiyathacker1980@users.noreply.github.com> [Assisted by Claude Opus 5.6]
 --------------
 **********/
 
@@ -1392,7 +1393,7 @@ Test('Handlers test', async handlersTest => {
       try {
         const notificationMessages = await wrapWithRetries(() => testConsumer.getEventsForFilter({
           topicFilter: 'topic-notification-event',
-          action: 'get',
+          action: 'fx-get',
           valueToFilter: td.fxp.participant.name
         }), wrapWithRetriesConf.remainingRetries, wrapWithRetriesConf.timeout)
         test.ok(notificationMessages[0], 'GET notification message found for forwarded fxTransfer')
