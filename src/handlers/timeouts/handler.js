@@ -26,6 +26,8 @@
   - Georgi Georgiev <georgi.georgiev@modusbox.com>
   - Rajiv Mothilal <rajiv.mothilal@modusbox.com>
 
+  - Kanaiya Thacker <24607759+kanaiyathacker1980@users.noreply.github.com> [Assisted by Claude Opus 5.6]
+
   --------------
   ******/
 'use strict'
@@ -263,7 +265,7 @@ const _processFxForwardedTransfers = async (fxTransferForwardedList) => {
   for (const FTF of fxTransferForwardedList) {
     try {
       const state = Utility.StreamingProtocol.createEventState(Enum.Events.EventStatus.FAILURE.status, fspiopError.errorInformation.errorCode, fspiopError.errorInformation.errorDescription)
-      const metadata = Utility.StreamingProtocol.createMetadataWithCorrelatedEvent(FTF.commitRequestId, Enum.Kafka.Topics.NOTIFICATION, Action.GET, state)
+      const metadata = Utility.StreamingProtocol.createMetadataWithCorrelatedEvent(FTF.commitRequestId, Enum.Kafka.Topics.NOTIFICATION, Action.FX_GET, state)
       const destination = FTF.externalCounterPartyFspName || FTF.counterPartyFsp
       const source = FTF.externalInitiatingFspName || FTF.initiatingFsp
       const headers = Utility.Http.SwitchDefaultHeaders(destination, Enum.Http.HeaderResources.FX_TRANSFERS, source, resourceVersions[Enum.Http.HeaderResources.FX_TRANSFERS].contentVersion)
@@ -284,7 +286,7 @@ const _processFxForwardedTransfers = async (fxTransferForwardedList) => {
           Config.KAFKA_CONFIG,
           Producer,
           Enum.Kafka.Topics.NOTIFICATION,
-          Action.GET,
+          Action.FX_GET,
           message,
           state,
           null,
