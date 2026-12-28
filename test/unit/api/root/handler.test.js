@@ -74,7 +74,11 @@ Test('Root', rootHandlerTest => {
       const Handler = requireUncached('../../../../src/api/root/handler')
       sandbox.stub(MigrationLockModel, 'getIsMigrationLocked').returns(false)
       sandbox.stub(Consumer, 'getListOfTopics').returns(['admin'])
-      const mockConsumer = { isHealthy: sandbox.stub().resolves(true) }
+      const mockConsumer = {
+        isConnected: () => true,
+        isPollHealthy: () => true,
+        getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic }] })
+      }
       sandbox.stub(Consumer, 'getConsumer').returns(mockConsumer)
       const schema = Joi.compile({
         status: Joi.string().valid('OK').required(),
@@ -111,7 +115,11 @@ Test('Root', rootHandlerTest => {
 
       sandbox.stub(MigrationLockModel, 'getIsMigrationLocked').returns(false)
       sandbox.stub(Consumer, 'getListOfTopics').returns(['admin'])
-      const mockConsumer = { isHealthy: sandbox.stub().resolves(true) }
+      const mockConsumer = {
+        isConnected: () => true,
+        isPollHealthy: () => true,
+        getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic }] })
+      }
       sandbox.stub(Consumer, 'getConsumer').returns(mockConsumer)
       const schema = Joi.compile({
         status: Joi.string().valid('OK').required(),

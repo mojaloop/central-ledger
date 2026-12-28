@@ -32,16 +32,47 @@ const Consumer = require('@mojaloop/central-services-stream').Util.Consumer
 const ProxyCache = require('../proxyCache')
 const MigrationLockModel = require('../../models/misc/migrationLock')
 
+// Timeout for the broker metadata lookup in the health check.
+const METADATA_TIMEOUT_MS = 5000
+
+/**
+ * @function isConsumerHealthy
+ *
+ * @description
+ *   Checks that a consumer is connected, polling, and subscribed to topics that exist in the
+ *   broker metadata. These are the checks consumer.isHealthy() performs, without its partition
+ *   assignment condition: a member of a consumer group that holds no partition is a normal
+ *   state - a rolling update runs the new pod beside the old one, and a handler may have more
+ *   replicas than its topic has partitions - and /health drives the readiness and liveness
+ *   probes, so counting it as DOWN restarts a healthy pod in a loop.
+ *
+ * @param {object} consumer The consumer for a topic
+ * @param {string} topic The topic the consumer is subscribed to
+ *
+ * @returns Promise<boolean> Whether the consumer is healthy
+ */
+const isConsumerHealthy = async (consumer, topic) => {
+  const isConnected = consumer.isConnected()
+  const isPollHealthy = consumer.isPollHealthy()
+  // Same timeout isHealthy() used, so a slow broker still reports DOWN instead of hanging the probe.
+  const metaData = await consumer.getMetadataSync({ topic, timeout: METADATA_TIMEOUT_MS })
+  const isTopicHealthy = metaData.topics.some(t => t.name === topic)
+  const isHealthy = isConnected && isPollHealthy && isTopicHealthy
+
+  if (!isHealthy) {
+    Logger.isWarnEnabled && Logger.warn(`consumer is NOT healthy  [topic: ${topic}]`, { isConnected, isPollHealthy, isTopicHealthy })
+  }
+
+  return isHealthy
+}
+
 /**
  * @function getSubServiceHealthBroker
  *
  * @description
  *   Gets the health for the broker, by checking that each consumer is healthy.
- *   Uses the consumer's isHealthy() method from central-services-stream which performs:
- *   - isConnected() - basic connection status
- *   - isAssigned() - consumer has partition assignments
- *   - isPollHealthy() - last poll was within healthCheckPollInterval
- *   - getMetadataSync() - all subscribed topics exist in broker metadata
+ *   See isConsumerHealthy() for the checks, which are the ones consumer.isHealthy() from
+ *   central-services-stream performs, without the partition assignment condition.
  *
  * @returns Promise<SubServiceHealth> The SubService health object for the broker
  */
@@ -54,13 +85,9 @@ const getSubServiceHealthBroker = async () => {
       consumerTopics.map(async (topic) => {
         try {
           const consumer = Consumer.getConsumer(topic)
-          const isHealthy = await consumer.isHealthy()
-          if (!isHealthy) {
-            Logger.isWarnEnabled && Logger.warn(`Consumer is not healthy for topic ${topic}`)
-          }
-          return isHealthy
+          return await isConsumerHealthy(consumer, topic)
         } catch (err) {
-          Logger.isWarnEnabled && Logger.warn(`isHealthy check failed for topic ${topic}: ${err.message}`)
+          Logger.isWarnEnabled && Logger.warn(`health check failed for topic ${topic}: ${err.message}`)
           return false
         }
       })
