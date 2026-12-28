@@ -45,6 +45,14 @@ const {
   getSubServiceHealthProxyCache
 } = require('../../../../src/lib/healthCheck/subServiceHealth.js')
 
+// A consumer that is connected, polling, and subscribed to the topics it is asked about.
+const healthyConsumer = (overrides = {}) => ({
+  isConnected: () => true,
+  isPollHealthy: () => true,
+  getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic, partitions: [{ id: 0 }] }] }),
+  ...overrides
+})
+
 Test('SubServiceHealth test', subServiceHealthTest => {
   let sandbox
   let proxyCacheStub
@@ -78,11 +86,10 @@ Test('SubServiceHealth test', subServiceHealthTest => {
       test.end()
     })
 
-    brokerTest.test('broker test fails when consumer isHealthy returns false', async test => {
+    brokerTest.test('broker test fails when a consumer is disconnected', async test => {
       // Arrange
       Consumer.getListOfTopics.returns(['admin1', 'admin2'])
-      const mockConsumer = { isHealthy: sandbox.stub().resolves(false) }
-      Consumer.getConsumer.returns(mockConsumer)
+      Consumer.getConsumer.returns(healthyConsumer({ isConnected: () => false }))
       const expected = { name: serviceName.broker, status: statusEnum.DOWN }
 
       // Act
@@ -93,10 +100,53 @@ Test('SubServiceHealth test', subServiceHealthTest => {
       test.end()
     })
 
+    brokerTest.test('broker test fails when a consumer has stopped polling', async test => {
+      // Arrange
+      Consumer.getListOfTopics.returns(['admin1'])
+      Consumer.getConsumer.returns(healthyConsumer({ isPollHealthy: () => false }))
+      const expected = { name: serviceName.broker, status: statusEnum.DOWN }
+
+      // Act
+      const result = await getSubServiceHealthBroker()
+
+      // Assert
+      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be DOWN when the consumer is not polling')
+      test.end()
+    })
+
+    brokerTest.test('broker test fails when the topic is reported with no partitions', async test => {
+      // Arrange
+      Consumer.getListOfTopics.returns(['admin1'])
+      // A topic that does not exist comes back with its name and an empty partition list.
+      Consumer.getConsumer.returns(healthyConsumer({ getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic, partitions: [] }] }) }))
+      const expected = { name: serviceName.broker, status: statusEnum.DOWN }
+
+      // Act
+      const result = await getSubServiceHealthBroker()
+
+      // Assert
+      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be DOWN when the topic has no partitions')
+      test.end()
+    })
+
+    brokerTest.test('broker test fails when a subscribed topic is missing from the metadata', async test => {
+      // Arrange
+      Consumer.getListOfTopics.returns(['admin1'])
+      Consumer.getConsumer.returns(healthyConsumer({ getMetadataSync: async () => ({ topics: [] }) }))
+      const expected = { name: serviceName.broker, status: statusEnum.DOWN }
+
+      // Act
+      const result = await getSubServiceHealthBroker()
+
+      // Assert
+      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be DOWN when the topic is missing')
+      test.end()
+    })
+
     brokerTest.test('Passes when all consumers are healthy', async test => {
       // Arrange
       Consumer.getListOfTopics.returns(['admin1', 'admin2'])
-      const mockConsumer = { isHealthy: sandbox.stub().resolves(true) }
+      const mockConsumer = healthyConsumer()
       Consumer.getConsumer.returns(mockConsumer)
       const expected = { name: serviceName.broker, status: statusEnum.OK }
 
@@ -108,11 +158,28 @@ Test('SubServiceHealth test', subServiceHealthTest => {
       test.end()
     })
 
-    brokerTest.test('broker test fails when isHealthy returns false for one topic', async test => {
+    brokerTest.test('Passes when a consumer holds no partition assignment', async test => {
+      // Arrange
+      Consumer.getListOfTopics.returns(['admin1'])
+      // isHealthy() also requires a partition assignment, so a standby member fails it. The probe
+      // must not consult it: that is the state a rolling update leaves the new pod in.
+      const mockConsumer = healthyConsumer({ isHealthy: async () => false })
+      Consumer.getConsumer.returns(mockConsumer)
+      const expected = { name: serviceName.broker, status: statusEnum.OK }
+
+      // Act
+      const result = await getSubServiceHealthBroker()
+
+      // Assert
+      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be OK for a connected consumer without a partition')
+      test.end()
+    })
+
+    brokerTest.test('broker test fails when one consumer is disconnected', async test => {
       // Arrange
       Consumer.getListOfTopics.returns(['admin1', 'admin2'])
-      const mockConsumer1 = { isHealthy: sandbox.stub().resolves(true) }
-      const mockConsumer2 = { isHealthy: sandbox.stub().resolves(false) }
+      const mockConsumer1 = healthyConsumer()
+      const mockConsumer2 = healthyConsumer({ isConnected: () => false })
       Consumer.getConsumer.withArgs('admin1').returns(mockConsumer1)
       Consumer.getConsumer.withArgs('admin2').returns(mockConsumer2)
       const expected = { name: serviceName.broker, status: statusEnum.DOWN }
@@ -125,11 +192,11 @@ Test('SubServiceHealth test', subServiceHealthTest => {
       test.end()
     })
 
-    brokerTest.test('broker test handles isHealthy throwing for one topic', async test => {
+    brokerTest.test('broker test handles the metadata lookup throwing for one topic', async test => {
       // Arrange
       Consumer.getListOfTopics.returns(['topic1', 'topic2'])
-      const mockConsumer1 = { isHealthy: sandbox.stub().resolves(true) }
-      const mockConsumer2 = { isHealthy: sandbox.stub().rejects(new Error('Health check error')) }
+      const mockConsumer1 = healthyConsumer()
+      const mockConsumer2 = healthyConsumer({ getMetadataSync: async () => { throw new Error('Health check error') } })
       Consumer.getConsumer.withArgs('topic1').returns(mockConsumer1)
       Consumer.getConsumer.withArgs('topic2').returns(mockConsumer2)
       const expected = { name: serviceName.broker, status: statusEnum.DOWN }
@@ -138,7 +205,7 @@ Test('SubServiceHealth test', subServiceHealthTest => {
       const result = await getSubServiceHealthBroker()
 
       // Assert
-      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be DOWN if isHealthy throws for a topic')
+      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be DOWN if the metadata lookup throws for a topic')
       test.end()
     })
 
