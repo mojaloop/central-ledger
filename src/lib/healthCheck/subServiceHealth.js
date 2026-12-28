@@ -56,7 +56,9 @@ const isConsumerHealthy = async (consumer, topic) => {
   const isPollHealthy = consumer.isPollHealthy()
   // Same timeout isHealthy() used, so a slow broker still reports DOWN instead of hanging the probe.
   const metaData = await consumer.getMetadataSync({ topic, timeout: METADATA_TIMEOUT_MS })
-  const isTopicHealthy = metaData.topics.some(t => t.name === topic)
+  // A missing topic comes back as a metadata entry with the topic's name and no partitions:
+  // node-rdkafka drops the topic error code, so the name alone does not prove the topic exists.
+  const isTopicHealthy = metaData.topics.some(t => t.name === topic && t.partitions.length > 0)
   const isHealthy = isConnected && isPollHealthy && isTopicHealthy
 
   if (!isHealthy) {

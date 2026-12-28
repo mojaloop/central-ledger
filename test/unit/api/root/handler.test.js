@@ -77,7 +77,7 @@ Test('Root', rootHandlerTest => {
       const mockConsumer = {
         isConnected: () => true,
         isPollHealthy: () => true,
-        getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic }] })
+        getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic, partitions: [{ id: 0 }] }] })
       }
       sandbox.stub(Consumer, 'getConsumer').returns(mockConsumer)
       const schema = Joi.compile({
@@ -118,7 +118,7 @@ Test('Root', rootHandlerTest => {
       const mockConsumer = {
         isConnected: () => true,
         isPollHealthy: () => true,
-        getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic }] })
+        getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic, partitions: [{ id: 0 }] }] })
       }
       sandbox.stub(Consumer, 'getConsumer').returns(mockConsumer)
       const schema = Joi.compile({

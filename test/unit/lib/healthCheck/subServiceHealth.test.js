@@ -49,7 +49,7 @@ const {
 const healthyConsumer = (overrides = {}) => ({
   isConnected: () => true,
   isPollHealthy: () => true,
-  getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic }] }),
+  getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic, partitions: [{ id: 0 }] }] }),
   ...overrides
 })
 
@@ -114,6 +114,21 @@ Test('SubServiceHealth test', subServiceHealthTest => {
       test.end()
     })
 
+    brokerTest.test('broker test fails when the topic is reported with no partitions', async test => {
+      // Arrange
+      Consumer.getListOfTopics.returns(['admin1'])
+      // A topic that does not exist comes back with its name and an empty partition list.
+      Consumer.getConsumer.returns(healthyConsumer({ getMetadataSync: async ({ topic }) => ({ topics: [{ name: topic, partitions: [] }] }) }))
+      const expected = { name: serviceName.broker, status: statusEnum.DOWN }
+
+      // Act
+      const result = await getSubServiceHealthBroker()
+
+      // Assert
+      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be DOWN when the topic has no partitions')
+      test.end()
+    })
+
     brokerTest.test('broker test fails when a subscribed topic is missing from the metadata', async test => {
       // Arrange
       Consumer.getListOfTopics.returns(['admin1'])
@@ -160,7 +175,7 @@ Test('SubServiceHealth test', subServiceHealthTest => {
       test.end()
     })
 
-    brokerTest.test('broker test fails when isHealthy returns false for one topic', async test => {
+    brokerTest.test('broker test fails when one consumer is disconnected', async test => {
       // Arrange
       Consumer.getListOfTopics.returns(['admin1', 'admin2'])
       const mockConsumer1 = healthyConsumer()
@@ -190,7 +205,7 @@ Test('SubServiceHealth test', subServiceHealthTest => {
       const result = await getSubServiceHealthBroker()
 
       // Assert
-      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be DOWN if isHealthy throws for a topic')
+      test.deepEqual(result, expected, 'getSubServiceHealthBroker should be DOWN if the metadata lookup throws for a topic')
       test.end()
     })
 
