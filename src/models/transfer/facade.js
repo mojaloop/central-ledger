@@ -1126,26 +1126,16 @@ const timeoutExpireReserved = async (segmentId, intervalMin, intervalMax, fxSegm
                   .as('ftt1'),
                 'ft.commitRequestId', 'ftt1.commitRequestId'
               )
-              .innerJoin(
-                knex('transferStateChange AS tsc')
-                  .select('tsc.transferId')
-                  .innerJoin(
-                    knex('transferStateChange AS tsc1')
-                      .select('tsc1.transferId')
-                      .max('tsc1.transferStateChangeId AS maxTransferStateChangeId')
-                      .groupBy('tsc1.transferId')
-                      .as('ts'),
-                    'ts.transferId', 'tsc.transferId'
-                  )
-                  .whereRaw('tsc.transferStateChangeId = ts.maxTransferStateChangeId')
-                  .whereIn('tsc.transferStateId', [
-                  `${Enum.Transfers.TransferInternalState.RECEIVED_PREPARE}`,
-                  `${Enum.Transfers.TransferState.RESERVED}`
-                  ])
-                  .as('tt1'),
-                'ft.determiningTransferId', 'tt1.transferId'
-              )
-              .select('tt1.transferId', 'ftt1.expirationDate')
+              // Latest state of the determining transfers only, through the transferId index
+              .innerJoin('transferStateChange AS tsc', 'tsc.transferId', 'ft.determiningTransferId')
+              .where('tsc.transferStateChangeId', knex('transferStateChange AS tsc1')
+                .max('tsc1.transferStateChangeId')
+                .where('tsc1.transferId', knex.ref('ft.determiningTransferId')))
+              .whereIn('tsc.transferStateId', [
+                `${Enum.Transfers.TransferInternalState.RECEIVED_PREPARE}`,
+                `${Enum.Transfers.TransferState.RESERVED}`
+              ])
+              .select('tsc.transferId', 'ftt1.expirationDate')
           })
           .onConflict('transferId')
           .merge({

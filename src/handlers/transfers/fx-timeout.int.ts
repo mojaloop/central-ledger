@@ -352,6 +352,50 @@ describe('handlers/fx-timeout', () => {
     assertPositionDiff('payee', payeeUsdPre, await ApiHelpers.getPositionAccount('dfsp_b', 'USD'), { posted: -10 })
   })
 
+  it('expires a reserved transfer with its conversion, when the conversion expires first.', async () => {
+    const [commitRequestId, transferId] = ['8000017', '9000017']
+    const payerBwpPre = await ApiHelpers.getPositionAccount('dfsp_a', 'BWP')
+    const fxpUsdPre = await ApiHelpers.getPositionAccount('fxp_a', 'USD')
+
+    const forex = ApiHelpers.buildForex()
+      .deps(harness, TransferHandler)
+      .commitRequestId(commitRequestId)
+      .determiningTransferId(transferId)
+      .parties('dfsp_a', 'fxp_a')
+      .amountSource('100.00', 'BWP')
+      .amountTarget('10.00', 'USD')
+      .expiry(1)
+      .build()
+    await forex.prepare()
+    // A sweep runs while the conversion is RESERVED, so the conversion is registered for its own expiry.
+    await TimeoutHandler.timeout()
+    await forex.fulfil()
+
+    const payment = ApiHelpers.buildPayment()
+      .deps(harness, TransferHandler)
+      .parties('dfsp_a', 'dfsp_b')
+      .transferId(transferId)
+      .amount('10.00', 'USD')
+      .expiry(60)
+      .fx(commitRequestId)
+      .build()
+    await payment.prepare()
+    assert.equal((await TransferFacade.getById(transferId)).transferState, 'RESERVED')
+
+    await sleepSeconds(10)
+    const resultTimeout = await TimeoutHandler.timeout()
+    const expiredTransfers = resultTimeout.transferTimeoutList
+      .filter((transfer: any) => transfer.transferId === transferId && transfer.transferStateId === 'RESERVED_TIMEOUT')
+    assert.equal(expiredTransfers.length, 1, 'the transfer is expired in the same sweep')
+    await harness.drainMessages(2, commitRequestId)
+    await harness.drainMessages(2, transferId)
+
+    assert.equal((await FxTransferService.getByIdLight(commitRequestId)).fxTransferState, 'EXPIRED_RESERVED')
+    assert.equal((await TransferFacade.getById(transferId)).transferState, 'EXPIRED_RESERVED')
+    assertPositionDiff('payer', payerBwpPre, await ApiHelpers.getPositionAccount('dfsp_a', 'BWP'), { posted: 0 })
+    assertPositionDiff('payer', fxpUsdPre, await ApiHelpers.getPositionAccount('fxp_a', 'USD'), { posted: 0 })
+  })
+
   const countRegistered = async (commitRequestIds: Array<string>) =>
     Number((await Db.getKnex()('fxTransferTimeout').whereIn('commitRequestId', commitRequestIds).count({ count: '*' }))[0].count)
   const registeredExpiry = async (commitRequestId: string) =>
